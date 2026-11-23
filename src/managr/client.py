@@ -6,7 +6,7 @@ harder to reason about. The protocol is one JSON object per line, and the
 response echoes the request `id`, so a request/response client is small.
 
 Transport is a Unix domain socket. On Windows Herdr uses a named pipe, which
-this module does not speak; v2 is therefore linux/macos only, the same as v1.
+this module does not speak; the plugin is therefore Linux/macOS only.
 A future `WindowsPipeTransport` would slot in beside `SocketTransport` without
 touching any caller.
 
@@ -166,7 +166,7 @@ class HerdrClient:
     def _call_once(self, method, params=None):
         sock = self._connect()
         self._next_id += 1
-        request_id = "v2-%d" % self._next_id
+        request_id = "managr-%d" % self._next_id
         payload = {"id": request_id, "method": method, "params": params or {}}
         try:
             sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))

@@ -1,4 +1,4 @@
-"""Tests for the v2 layer tree and the action mapping.
+"""Tests for the layer tree and the action mapping.
 
 These are the parts that can be wrong without anything crashing: a layer entry
 marked as a hint, an action that claims to be executable but has no executor,

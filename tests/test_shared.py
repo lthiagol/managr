@@ -17,10 +17,13 @@ either a bug or a leftover.
 Run: python3 tests/test_shared.py
 """
 
+import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -209,6 +212,43 @@ class TestTheInternalActions(unittest.TestCase):
             len(actions_mod.public_executors()),
             len(actions_mod.EXECUTORS) - len(actions_mod.INTERNAL_ACTIONS),
         )
+
+
+class TestTheRequestId(unittest.TestCase):
+    """The request id is the plugin's own, and the response is matched on it."""
+
+    def test_the_request_is_managr_numbered_and_its_echo_is_returned(self):
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        ours.settimeout(5)
+        theirs.settimeout(5)
+        received = []
+
+        def fake_herdr():
+            # Read one request line, keep it, and answer with its own id.
+            data = b""
+            while b"\n" not in data:
+                chunk = theirs.recv(65536)
+                if not chunk:
+                    return
+                data += chunk
+            request = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
+            received.append(request)
+            reply = {"id": request["id"], "result": {"ok": True}}
+            theirs.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+
+        server = threading.Thread(target=fake_herdr)
+        server.start()
+        client = client_mod.HerdrClient(socket_path="unused")
+        client._sock = ours
+        result = client._call_once("pane.list", {})
+        server.join(5)
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["method"], "pane.list")
+        self.assertRegex(received[0]["id"], r"^managr-\d+$")
 
 
 if __name__ == "__main__":

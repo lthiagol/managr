@@ -11,8 +11,6 @@ Open items, roughly in order of value. The reasons behind what exists are in
   `herdr-plugin` topic was added.
 - **Run `make check` on Python 3.9** (macOS `/usr/bin/python3`). It has never
   run here; this machine has 3.13 only.
-- **Remove the last `v2` names:** a docstring in `tests/test_layers.py`, a
-  comment in `src/managr/client.py`, and the request-id prefix `v2-` there.
 
 ## Ship
 

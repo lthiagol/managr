@@ -3318,6 +3318,7 @@ def main():
     check_pane_move_guard_is_real()
     check_move_tab_guard_is_real()
     check_manifest_guard_is_real()
+    check_request_id_guard_is_real()
     check_dead_code_guard_is_real()
     check_custom_taken_keys_guard_is_real()
     check_typed_number_guard_is_real()
@@ -3555,6 +3556,20 @@ def check_manifest_guard_is_real():
         )],
         "test_configure.py",
         "the manifest's trigger",
+    )
+
+
+def check_request_id_guard_is_real():
+    """Put the old `v2-` request id back and confirm the client test catches it."""
+    check_revert(
+        "the request id is managr- and the response is matched on it",
+        [(
+            "src/managr/client.py",
+            'request_id = "managr-%d" % self._next_id',
+            'request_id = "v2-%d" % self._next_id',
+        )],
+        "test_shared.py",
+        "the request id prefix",
     )
 
 
