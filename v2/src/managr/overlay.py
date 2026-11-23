@@ -63,9 +63,7 @@ from . import tree as tree_mod
 from .client import failure
 from .table import truncate
 
-ESC = "\x1b"
-CSI = "\x1b["
-# The same, as bytes: what a read from the terminal returns.
+# The escape sequences, as bytes: what a read from the terminal returns.
 ESC_BYTES = b"\x1b"
 CSI_BYTES = b"\x1b["
 
@@ -121,12 +119,6 @@ CSI_TILDE = {
 # tty.setcbreak, keeps the guarantee even if Herdr's popup pty happens to
 # have OPOST off to begin with.
 NL = "\r\n"
-
-# The escape sequences. The *colours* are not here: they come from the
-# user's own Herdr theme, so they live in the palette (`visuals.Palette`).
-RESET = visuals_mod.RESET
-BOLD = visuals_mod.BOLD
-DIM = visuals_mod.DIM
 
 # The frame's box-drawing characters. Light, so the frame reads as a frame
 # and not as content.
@@ -185,10 +177,6 @@ ROW_INDENT = "  "
 # of destinations with a cursor on it, and the key that opens it is the
 # overlay's own.
 #
-# The key is the one from the definition file (`navigatr_key` in
-# layers.toml), like every other entry in the root: a user who wants it
-# somewhere else moves it there. A layer that binds the key itself keeps
-# it, exactly like the filter key.
 # The detail region: the two lines under a navigatr's list, above the
 # keys. Herdr's own navigation surface has the same -- the path of the
 # selection and its directory -- and the row cannot carry them: the path
@@ -510,7 +498,6 @@ class Overlay:
         self.message_kind = "ok"
         self.input_prompt = None
         self.input_buffer = ""
-        self.input_action = None
         self.input_item = None
         # The first row on screen. The window moves over the rows of the
         # layer; it never moves past either end.
@@ -600,7 +587,7 @@ class Overlay:
         # It is shown again when the user is typing -- in the input
         # state or in the filter -- and it is put where the typing is:
         # see `_cursor_home`.
-        typing = self._typing_line(inner, layer)
+        typing = self._typing_line(inner)
         self.out.write(SHOW_CURSOR if typing else HIDE_CURSOR)
 
         if frame:
@@ -613,12 +600,12 @@ class Overlay:
             # row of the window, and the space between the borders is the
             # panel's body -- which is where the keys at the bottom of
             # Herdr's own navigation surface live, and where ours do too.
-            body = self._fill_body(body, rows - FRAME_ROWS - len(detail), inner)
+            body = self._fill_body(body, rows - FRAME_ROWS - len(detail))
             body = body + detail
         else:
             # Without a frame the hints are a line of their own, at the
             # bottom of the window, where they were before.
-            body = self._fill_body(body, rows - PLAIN_ROWS, inner)
+            body = self._fill_body(body, rows - PLAIN_ROWS)
             body.append(self._plain_footer(inner))
         for line in body:
             self.out.write(self._frame_row(line, inner, frame) + NL)
@@ -637,7 +624,7 @@ class Overlay:
             # permanent line: it is shown once.
             self.message = ""
 
-    def _typing_line(self, inner, layer):
+    def _typing_line(self, inner):
         """The line the user is typing on, or "" when they are not typing.
 
         There are two: the input state (a rename, a new name) and the
@@ -664,7 +651,7 @@ class Overlay:
         blinks as a block. When the user is typing, the cursor says
         where they are: at the end of what they have typed.
         """
-        text = self._typing_line(inner, layer)
+        text = self._typing_line(inner)
         if not text:
             return ""
         # The first line of the body is the hint, and the typing line is
@@ -757,7 +744,7 @@ class Overlay:
             lines.append("")
         return lines[:DETAIL_ROWS]
 
-    def _fill_body(self, body, height, inner):
+    def _fill_body(self, body, height):
         """The body, padded or cut to exactly `height` lines.
 
         The frame is the window, so the body has to be exactly as tall as
@@ -1199,9 +1186,9 @@ class Overlay:
         status = ""
         status_colour = ""
         if row.status:
-            # The status belongs to its row, so it belongs next to the
-            # name: a status at the far right of the frame is forty
-            # columns away from the thing it describes.
+            # The status is a right-hand column: it is drawn at the end of
+            # the row, after the label, and it outlasts the description
+            # when the row is cut (see `parts` below).
             #
             # The separator is only there when there is a glyph: a status
             # with no glyph of its own would leave two spaces at the end
@@ -2529,7 +2516,6 @@ class Overlay:
         if prompt and not item.value:
             self.input_prompt = prompt
             self.input_buffer = ""
-            self.input_action = item.action
             self.input_item = item
             return
 
@@ -2741,7 +2727,9 @@ class Overlay:
             self.message_kind = "err"
             return
         if self._query():
-            self.message = "the filter is showing everything"
+            # The filter hides rows, and a row that is hidden cannot be
+            # picked up: esc clears it.
+            self.message = "clear the filter (esc) to rearrange"
             self.message_kind = "err"
             return
         self._rearranging = True
@@ -2789,24 +2777,20 @@ class Overlay:
         if self._carried is None:
             self._pick_up(row)
             return
-        self._drop(row, rows)
+        self._drop(row)
 
     def _pick_up(self, row):
         """Take the row with the cursor: a tab or a pane."""
-        if row.kind == navigatr_mod.TAB:
-            self._carried = {"kind": navigatr_mod.TAB, "row": row}
-            self.message = "carrying the tab %s" % row.label
-            self.message_kind = "ok"
-            return
-        if row.kind == navigatr_mod.PANE:
-            self._carried = {"kind": navigatr_mod.PANE, "row": row}
-            self.message = "carrying the pane %s" % row.label
+        if row.kind in (navigatr_mod.TAB, navigatr_mod.PANE):
+            self._carried = {"kind": row.kind, "row": row}
+            noun = "tab" if row.kind == navigatr_mod.TAB else "pane"
+            self.message = "carrying the %s %s" % (noun, row.label)
             self.message_kind = "ok"
             return
         self.message = "a space is not something you can move"
         self.message_kind = "err"
 
-    def _drop(self, target, rows):
+    def _drop(self, target):
         """Put the carried row down on the target row."""
         carried = self._carried
         if carried is None:
@@ -2898,22 +2882,22 @@ class Overlay:
             return
         self.running = False
 
+    def _end_input(self):
+        """Leave the input state: the prompt, what was typed and the item."""
+        self.input_prompt = None
+        self.input_buffer = ""
+        self.input_item = None
+
     def _handle_input(self, key):
         if key.name == "esc":
-            self.input_prompt = None
-            self.input_buffer = ""
-            self.input_action = None
-            self.input_item = None
+            self._end_input()
             self.message = "cancelled"
             self.message_kind = "ok"
             return
         if key.name == "enter":
             item = self.input_item
             value = self.input_buffer
-            self.input_prompt = None
-            self.input_buffer = ""
-            self.input_action = None
-            self.input_item = None
+            self._end_input()
             if item is not None:
                 self._run(item, value)
             return
@@ -3066,7 +3050,6 @@ class Overlay:
 
         fd = self._stdin.fileno()
         old = termios.tcgetattr(fd)
-        self._saved_termios = old
         self._install_signal_handlers(fd, old)
         reader = KeyReader(fd)
         try:

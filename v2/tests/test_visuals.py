@@ -122,7 +122,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
 
     def _accent(self, settings=None):
         return visuals_mod.resolve_palette(
-            settings or visuals_mod.DEFAULT_SETTINGS
+            settings or visuals_mod.bundled_defaults()
         )["accent"]
 
     def test_the_theme_accent_is_used(self):
@@ -146,7 +146,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
 
     def test_the_plugin_setting_wins_over_everything(self):
         self._write('[theme.custom]\naccent = "#89b4fa"\n\n[theme]\nname = "dracula"\n')
-        settings = dict(visuals_mod.DEFAULT_SETTINGS)
+        settings = dict(visuals_mod.bundled_defaults())
         settings["accent"] = "#123456"
         self.assertEqual(self._accent(settings), (0x12, 0x34, 0x56))
 
@@ -165,7 +165,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
             "the test's own premise is wrong: the colour reads on a light background",
         )
         self._write('[theme.custom]\naccent = "#7c7c7c"\n')
-        colours = visuals_mod.resolve_palette(visuals_mod.DEFAULT_SETTINGS)
+        colours = visuals_mod.resolve_palette(visuals_mod.bundled_defaults())
         self.assertEqual(
             colours["accent"], visuals_mod.parse_colour(visuals_mod.FALLBACK_ACCENT)
         )
@@ -175,7 +175,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
         # It only has to work on one of the two backgrounds: the popup is
         # drawn over whatever the terminal shows.
         self._write('[theme.custom]\naccent = "#ff79c6"\n')
-        colours = visuals_mod.resolve_palette(visuals_mod.DEFAULT_SETTINGS)
+        colours = visuals_mod.resolve_palette(visuals_mod.bundled_defaults())
         self.assertEqual(colours["accent"], (0xFF, 0x79, 0xC6))
 
     def test_an_unreadable_accent_does_not_stop_the_chain(self):
@@ -187,7 +187,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
         )
         buffer = io.StringIO()
         with contextlib.redirect_stderr(buffer):
-            colours = visuals_mod.resolve_palette(visuals_mod.DEFAULT_SETTINGS)
+            colours = visuals_mod.resolve_palette(visuals_mod.bundled_defaults())
         self.assertEqual(colours["accent"], (0xBD, 0x93, 0xF8))
         self.assertIn("dracula", colours["source"])
         # The user is told which candidate was refused.
@@ -383,7 +383,7 @@ class TestBundledDefaults(unittest.TestCase):
         with open(path, "r", encoding="utf-8") as handle:
             bundled = tomlite.loads(handle.read())
         for key, value in bundled.items():
-            self.assertEqual(visuals_mod.DEFAULT_SETTINGS.get(key), value, "%r" % key)
+            self.assertEqual(visuals_mod.bundled_defaults().get(key), value, "%r" % key)
 
 
 class TestUnknownSettings(unittest.TestCase):
@@ -454,7 +454,7 @@ class TestTheStatusColours(unittest.TestCase):
     def _visuals(self):
         palette = visuals_mod.Palette(visuals_mod.parse_colour("#5fd7ff"))
         return visuals_mod.Visuals(
-            visuals_mod.DEFAULT_SETTINGS, visuals_mod.load_icons(), palette
+            visuals_mod.bundled_defaults(), visuals_mod.load_icons(), palette
         )
 
     def test_the_status_is_coloured_by_severity(self):
@@ -494,7 +494,7 @@ class TestTheKindColours(unittest.TestCase):
     def _visuals(self):
         palette = visuals_mod.Palette(visuals_mod.parse_colour("#5fd7ff"))
         return visuals_mod.Visuals(
-            visuals_mod.DEFAULT_SETTINGS, visuals_mod.load_icons(), palette
+            visuals_mod.bundled_defaults(), visuals_mod.load_icons(), palette
         )
 
     def test_the_kind_is_coloured_by_depth(self):
@@ -539,7 +539,7 @@ class TestOverlayUsesTheVisuals(unittest.TestCase):
         self.assertIn("╯", plain)
 
     def test_the_frame_can_be_turned_off(self):
-        settings = dict(visuals_mod.DEFAULT_SETTINGS)
+        settings = dict(visuals_mod.bundled_defaults())
         settings["frame"] = False
         loaded = visuals_mod.Visuals(
             settings, visuals_mod.load_icons(), visuals_mod.Palette((0xFF, 0x79, 0xC6))
@@ -555,7 +555,7 @@ class TestOverlayUsesTheVisuals(unittest.TestCase):
         self.assertIn(icons["panes"], plain)
 
     def test_the_glyphs_can_be_turned_off(self):
-        settings = dict(visuals_mod.DEFAULT_SETTINGS)
+        settings = dict(visuals_mod.bundled_defaults())
         settings["icons"] = False
         loaded = visuals_mod.Visuals(
             settings, visuals_mod.load_icons(), visuals_mod.Palette((0xFF, 0x79, 0xC6))
@@ -567,7 +567,7 @@ class TestOverlayUsesTheVisuals(unittest.TestCase):
 
     def test_the_accent_colour_is_used(self):
         loaded = visuals_mod.Visuals(
-            visuals_mod.DEFAULT_SETTINGS,
+            visuals_mod.bundled_defaults(),
             visuals_mod.load_icons(),
             visuals_mod.Palette((0xFF, 0x79, 0xC6)),
         )

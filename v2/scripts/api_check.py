@@ -186,6 +186,14 @@ def main():
     executed = 0
     schema_only = 0
     public_count = 0
+    # One call path for the check: check_actions is the one the tests hold,
+    # and this loop only decides how each result is reported.
+    public = {
+        name: action
+        for name, action in actions_mod.ACTIONS.items()
+        if name not in actions_mod.INTERNAL_ACTIONS
+    }
+    checked = apicheck.check_actions(schema, public)
     for name in sorted(actions_mod.ACTIONS):
         action = actions_mod.ACTIONS[name]
         if name in actions_mod.INTERNAL_ACTIONS:
@@ -198,7 +206,7 @@ def main():
             print("  %-22s %-24s %-24s %s %s" % (name, action.method, how, status, detail))
             continue
         public_count += 1
-        issues = apicheck.check_action(action, schema)
+        issues = checked[name]
         if action.safe:
             how = "executed"
             if before is not None:

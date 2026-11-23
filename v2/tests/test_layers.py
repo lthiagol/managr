@@ -2561,7 +2561,6 @@ class TestNavigatrTree(NavigatrTestCase):
             row for row in rows if row.kind == "pane" and row.label == "OC | dev"
         )
         self.assertEqual(pane.desc, "opencode")
-        self.assertEqual(pane.agent, "opencode")
         self.assertEqual(pane.status, "idle")
 
     def test_a_pane_that_names_a_tab_of_another_space_is_drawn_once(self):
@@ -2587,7 +2586,6 @@ class TestNavigatrTree(NavigatrTestCase):
         rows = self._open(overlay).rows
         pane = next(row for row in rows if row.kind == "pane" and row.label == "zsh")
         self.assertEqual(pane.desc, "")
-        self.assertEqual(pane.agent, "")
         self.assertEqual(pane.status, "")
 
     def test_a_tab_with_no_panes_does_not_break_the_tree(self):
@@ -2721,7 +2719,7 @@ class TestNavigatrDescriptions(NavigatrTestCase):
                 under.append(other)
             tabs = [r for r in under if r.kind == "tab"]
             panes = [r for r in under if r.kind == "pane"]
-            agents = [r for r in under if r.kind == "pane" and r.agent]
+            agents = [r for r in under if r.kind == "pane" and r.desc]
             self.assertIn(
                 "%d tab%s" % (len(tabs), "" if len(tabs) == 1 else "s"), row.desc
             )
@@ -4889,6 +4887,18 @@ class TestNavigatrRearrange(NavigatrTestCase):
         overlay.handle(overlay_mod.Key("char", "r"))
         overlay.handle(overlay_mod.Key("esc"))
         self.assertFalse(overlay._rearranging)
+
+    def test_a_filter_refuses_the_rearranging_and_says_how_to_clear_it(self):
+        # The fold's refusal is about folding; the rearranging needs its
+        # own words, and the words say what to press.
+        overlay, _ = self._overlay(session=self._one_space())
+        self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        overlay.handle(overlay_mod.Key("char", "d"))
+        overlay.handle(overlay_mod.Key("enter"))
+        overlay.handle(overlay_mod.Key("char", "r"))
+        self.assertFalse(overlay._rearranging)
+        self.assertEqual(overlay.message, "clear the filter (esc) to rearrange")
 
     def test_the_cursor_can_stop_on_a_tab_while_rearranging(self):
         # A tab is a heading, so the cursor never stops on one -- except

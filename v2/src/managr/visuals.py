@@ -393,11 +393,6 @@ def bundled_defaults():
     return defaults
 
 
-# The defaults, loaded from the bundled file. It is read here rather than
-# written out again, so the two cannot drift apart.
-DEFAULT_SETTINGS = bundled_defaults()
-
-
 def load_settings():
     """The visual settings: the bundled defaults with the user's file over them.
 

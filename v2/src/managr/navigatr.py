@@ -118,8 +118,7 @@ class Row:
     the space it is in.
 
     `desc` is what the row holds -- the counts of a space or a tab, the
-    agent of a pane, the place of an agent -- and `agent` is the name of the
-    agent folded into the row.
+    agent of a pane, the place of an agent.
     """
 
     kind: str
@@ -133,7 +132,6 @@ class Row:
     status: str = ""
     search: str = ""
     desc: str = ""
-    agent: str = ""
     # Whether the cursor can stop on this row.
     #
     # A tab row is not a destination: it is the group label of the panes
@@ -284,7 +282,6 @@ def _pane_row(
         current=bool(pane.get("focused")),
         status=status,
         desc=", ".join(names),
-        agent=names[0] if names else "",
     )
     # The filter finds the pane by its own title *and* by the agent in it:
     # the agent is on the row, so it has to be in the row's text.
@@ -595,7 +592,6 @@ def build_agents(workspaces, tabs, panes, agents):
             current=bool(agent.get("focused")),
             status=status,
             desc="%s › %s" % (space_label, tab_label),
-            agent=label,
         )
         row.search = "%s %s %s %s" % (
             label,

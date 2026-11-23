@@ -2173,27 +2173,24 @@ def check_agent_fold_guard_is_real():
     the same thing twice and takes the room the counts need.
 
     The revert puts the agent back as a row of its own, under the pane
-    that hosts it, and takes it out of the pane's row. The tree is four
-    levels deep again, and the pane's row says nothing about the agent in
-    it -- so the layer tests that say the tree is spaces, tabs and panes
-    have to fail.
+    that hosts it, and leaves the pane's row as it is. The tree is four
+    levels deep again, so the layer tests that say the tree is spaces, tabs
+    and panes have to fail. The pane's description is left intact on
+    purpose: emptying it is the other guard's job, and a revert that does
+    both proves only the second one.
     """
     check_revert(
         "an agent that is a row of its own again fails the layer tests",
         [(
             "src/managr/navigatr.py",
-            '        desc=", ".join(names),\n',
-            '        desc="",\n',
-        ), (
-            "src/managr/navigatr.py",
             "        under.extend(tab_rows)\n",
             "        under.extend(tab_rows)\n"
             "        for pane_row in [row for row in tab_rows if row.kind == PANE]:\n"
-            "            if pane_row.agent:\n"
+            "            if pane_row.desc:\n"
             "                under.append(\n"
             "                    Row(\n"
             "                        kind=AGENT,\n"
-            "                        label=pane_row.agent,\n"
+            "                        label=pane_row.desc,\n"
             '                        method="agent.focus",\n'
             '                        params={"target": pane_row.params.get("pane_id", "")},\n'
             "                        depth=3,\n"
