@@ -37,7 +37,7 @@ from dataclasses import dataclass
 
 from . import actions as actions_mod
 from . import table
-from .client import HerdrError, HerdrUnavailable
+from .client import listing, safe_call
 
 # The layer this module fills.
 LAYER_ID = "custom"
@@ -105,16 +105,6 @@ def platform():
     return "linux"
 
 
-def _listing(result, key):
-    """The list in a socket result, or an empty one."""
-    if not isinstance(result, dict):
-        return []
-    value = result.get(key)
-    if not isinstance(value, list):
-        return []
-    return [entry for entry in value if isinstance(entry, dict)]
-
-
 def fetch(client):
     """The plugins' actions, and the plugins themselves.
 
@@ -125,36 +115,31 @@ def fetch(client):
     The plugin list is a second call, and it is optional: it says which
     plugins are enabled, and without it the actions are still shown.
     """
-    actions = []
+    call = actions_mod.LIST_PLUGIN_ACTIONS
+    result, error = safe_call(
+        client,
+        call.method,
+        actions_mod.resolve(call.params),
+        "cannot read the plugins' actions",
+    )
+    if error:
+        return [], {}, error
+    actions = listing(result, call.result_key)
+
+    # The actions are still worth showing without the list of the plugins,
+    # which only says which of them are enabled: so a failure here is not
+    # an error, and the plugins are simply not known.
     plugins = {}
-    error = ""
+    call = actions_mod.LIST_PLUGINS
+    result, _error = safe_call(
+        client, call.method, actions_mod.resolve(call.params), "cannot read the plugins"
+    )
+    for entry in listing(result, call.result_key):
+        plugin_id = str(entry.get("plugin_id") or "")
+        if plugin_id:
+            plugins[plugin_id] = entry
 
-    try:
-        call = actions_mod.LIST_PLUGIN_ACTIONS
-        result = client.call(call.method, actions_mod.resolve(call.params))
-        actions = _listing(result, call.result_key)
-    except HerdrError as exc:
-        return [], {}, "cannot read the plugins' actions: %s" % (exc.message or exc.code)
-    except HerdrUnavailable as exc:
-        return [], {}, "herdr unreachable: %s" % exc
-    except Exception as exc:  # noqa: BLE001 - an overlay must not die
-        return [], {}, "cannot read the plugins' actions: %s" % exc.__class__.__name__
-
-    try:
-        call = actions_mod.LIST_PLUGINS
-        result = client.call(call.method, actions_mod.resolve(call.params))
-        for entry in _listing(result, call.result_key):
-            plugin_id = str(entry.get("plugin_id") or "")
-            if plugin_id:
-                plugins[plugin_id] = entry
-    except (HerdrError, HerdrUnavailable):
-        # The actions are still worth showing without it: the list of the
-        # plugins only says which of them are enabled.
-        pass
-    except Exception:  # noqa: BLE001 - an overlay must not die
-        pass
-
-    return actions, plugins, error
+    return actions, plugins, ""
 
 
 def _command_chord(command, keymap):
@@ -326,11 +311,16 @@ def _plugin_entry(action, plugins, current):
     )
 
 
-def build(keymap, plugin_actions, plugins):
+def build(keymap, plugin_actions, plugins, taken=()):
     """The custom layer's entries: the user's commands, then the plugins'.
 
     Returns (entries, skipped). `skipped` says what was left out and why,
     so nothing is dropped in silence.
+
+    `taken` is the keys the layer's own items hold -- the ones the user wrote
+    into the custom layer. Those keys are theirs: an entry that was given one
+    would run the user's item's key as a plugin action, and the two rows would
+    answer to the same key.
     """
     entries = []
     skipped = []
@@ -352,20 +342,23 @@ def build(keymap, plugin_actions, plugins):
         entries.append(entry)
 
     for index, entry in enumerate(entries):
-        entry.key = key_for(index)
+        entry.key = key_for(index, taken)
 
     return entries, skipped
 
 
-def key_for(index):
+def key_for(index, taken=()):
     """The key for the entry at `index`, or "" when there are none left.
+
+    The keys in `taken` are skipped: they belong to the layer's own items.
 
     An entry without a key is still shown -- it is a thing the user can
     find with the filter -- but it cannot be run from the layer, so the
     layer says how many of them there are.
     """
-    if 0 <= index < len(ENTRY_KEYS):
-        return ENTRY_KEYS[index]
+    free = [key for key in ENTRY_KEYS if key not in taken]
+    if 0 <= index < len(free):
+        return free[index]
     return ""
 
 

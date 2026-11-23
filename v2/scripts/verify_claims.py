@@ -1374,8 +1374,9 @@ def check_navigatr_jump_guard_is_real():
         "a jump with the wrong parameter fails the layer tests",
         [(
             "src/managr/navigatr.py",
-            '            params={"target": pane_id},\n',
-            '            params={"target": str(agent.get("agent") or pane_id)},\n',
+            "        method, params = _focus(actions_mod.FOCUS_AGENT, pane_id)\n",
+            '        method, params = _focus(actions_mod.FOCUS_AGENT, pane_id)\n'
+            '        params = {"target": str(agent.get("agent") or pane_id)}\n',
         )],
         "test_layers.py",
         "the jump's parameter",
@@ -1531,10 +1532,9 @@ def check_navigatr_failure_guard_is_real():
     check_revert(
         "a failed list call that crashes the overlay fails the layer tests",
         [(
-            "src/managr/navigatr.py",
-            "    except HerdrUnavailable as exc:\n"
-            "        return Navigatr([], error=\"herdr unreachable: %s\" % exc, kind=kind)\n",
-            "",
+            "src/managr/client.py",
+            "        return None, failure(exc, what)\n",
+            "        raise\n",
         )],
         "test_layers.py",
         "the navigatr's failure handling",
@@ -1864,10 +1864,7 @@ def check_tab_heading_guard_is_real():
         "a cursor that stops on a tab row fails the layer tests",
         [(
             "src/managr/navigatr.py",
-            "                # A tab is a group label, not a place: the cursor skips it\n"
-            "                # and `enter` never goes to one. The panes under it are\n"
-            "                # the places.\n"
-            "                selectable=False,\n",
+            "            selectable=not heading,\n",
             "",
         )],
         "test_layers.py",
@@ -2161,22 +2158,20 @@ def check_agent_fold_guard_is_real():
             '        desc="",\n',
         ), (
             "src/managr/navigatr.py",
-            "            under.append(tab_row)\n"
-            "            under.extend(pane_rows)\n",
-            "            under.append(tab_row)\n"
-            "            under.extend(pane_rows)\n"
-            "            for pane_row in pane_rows:\n"
-            "                if pane_row.agent:\n"
-            "                    under.append(\n"
-            "                        Row(\n"
-            "                            kind=AGENT,\n"
-            "                            label=pane_row.agent,\n"
-            "                            method=FOCUS_METHODS[AGENT],\n"
-            '                            params={"target": pane_row.params.get("pane_id", "")},\n'
-            "                            depth=3,\n"
-            "                            status=pane_row.status,\n"
-            "                        )\n"
-            "                    )\n",
+            "        under.extend(tab_rows)\n",
+            "        under.extend(tab_rows)\n"
+            "        for pane_row in [row for row in tab_rows if row.kind == PANE]:\n"
+            "            if pane_row.agent:\n"
+            "                under.append(\n"
+            "                    Row(\n"
+            "                        kind=AGENT,\n"
+            "                        label=pane_row.agent,\n"
+            '                        method="agent.focus",\n'
+            '                        params={"target": pane_row.params.get("pane_id", "")},\n'
+            "                        depth=3,\n"
+            "                        status=pane_row.status,\n"
+            "                    )\n"
+            "                )\n",
         )],
         "test_layers.py",
         "the agent folded into the pane's row",
@@ -2483,10 +2478,12 @@ def check_agents_flat_guard_is_real():
         "an agents list that is not flat fails the layer tests",
         [(
             "src/managr/navigatr.py",
-            "            params={\"target\": pane_id},\n"
-            "            depth=0,\n",
-            "            params={\"target\": pane_id},\n"
-            "            depth=1,\n",
+            "            params=params,\n"
+            "            depth=0,\n"
+            "            current=bool(agent.get(\"focused\")),\n",
+            "            params=params,\n"
+            "            depth=1,\n"
+            "            current=bool(agent.get(\"focused\")),\n",
         )],
         "test_layers.py",
         "the flat agents list",
@@ -3017,6 +3014,43 @@ def check_custom_items_guard_is_real():
     )
 
 
+def check_custom_taken_keys_guard_is_real():
+    """Give the custom layer's entries the keys its own items hold.
+
+    The user's item on "a" is theirs. An entry that is given "a" as well
+    runs the plugin action when the user presses it, and the two rows answer
+    to one key.
+    """
+    check_revert(
+        "a plugin action that takes the user's own key fails the layer tests",
+        [(
+            "src/managr/custom.py",
+            "    free = [key for key in ENTRY_KEYS if key not in taken]\n",
+            "    free = list(ENTRY_KEYS)\n",
+        )],
+        "test_layers.py",
+        "the keys the user's own items hold",
+    )
+
+
+def check_typed_number_guard_is_real():
+    """Let a typed word for a number raise.
+
+    The overlay said "raised ValueError" about a key the user had pressed. The
+    answer is a refusal the user can read.
+    """
+    check_revert(
+        "a typed word for a number that raises fails the layer tests",
+        [(
+            "src/managr/actions.py",
+            "    except (TypeError, ValueError):\n        return None\n",
+            "    except (TypeError, ValueError):\n        raise\n",
+        )],
+        "test_layers.py",
+        "a typed word for a number is refused",
+    )
+
+
 def main():
     print("independent verification of the fixes, by breaking the code")
     check_multikey()
@@ -3166,6 +3200,8 @@ def main():
     check_move_tab_guard_is_real()
     check_manifest_guard_is_real()
     check_dead_code_guard_is_real()
+    check_custom_taken_keys_guard_is_real()
+    check_typed_number_guard_is_real()
 
 
 # -- the shape pass ----------------------------------------------------------
@@ -3326,9 +3362,9 @@ def check_pane_move_guard_is_real():
     check_revert(
         "a pane that is not moved fails the navigatr tests",
         [(
-            "src/managr/navigatr.py",
-            '            "pane.move",\n',
-            '            "pane.get",\n',
+            "src/managr/actions.py",
+            'MOVE_PANE = Call(\n    "pane.move",\n',
+            'MOVE_PANE = Call(\n    "pane.get",\n',
         )],
         "test_layers.py",
         "the pane move",

@@ -160,16 +160,31 @@ def check_call(call, schema):
         return problems
 
     properties, required = schema.params(call.method)
+    _check_fields(call.method, call.params, properties, required, schema, "", problems)
+    return problems
+
+
+def _check_fields(method, params, properties, required, schema, prefix, problems):
+    """Check one object's fields: the call's own, or those of an object inside it.
+
+    `prefix` names the object in the sentences ("destination." for a field of
+    pane.move's destination), so a problem inside a nested object says where
+    it is.
+    """
     for name in required:
-        if name not in call.params:
+        if name not in params:
             problems.append(
-                "%s needs %r, and the call does not send it" % (call.method, name)
+                "%s needs %r, and the call does not send it" % (method, prefix + name)
             )
-    for name, spec in call.params.items():
+    for name, spec in params.items():
+        label = prefix + name
         if name not in properties:
             # Herdr does not forbid extra fields, so this is accepted and
             # ignored: the action would do nothing and say it worked.
-            problems.append("%s has no parameter %r" % (call.method, name))
+            problems.append("%s has no parameter %r" % (method, label))
+            continue
+        if isinstance(spec, dict):
+            _check_object(method, label, properties[name], spec, schema, problems)
             continue
         types, values = schema.types(properties[name])
         kind = declared_type(spec)
@@ -179,15 +194,109 @@ def check_call(call, schema):
         if types and kind not in types and not (kind == "integer" and "number" in types):
             problems.append(
                 "%s wants %r to be %s, the call sends %s"
-                % (call.method, name, "/".join(sorted(types)), kind)
+                % (method, label, "/".join(sorted(types)), kind)
             )
             continue
-        if values and isinstance(spec, str) and spec not in values:
+        if values and isinstance(spec, str):
+            problem = _enum_problem(method, label, spec, values)
+            if problem:
+                problems.append(problem)
+
+
+def _enum_problem(method, label, spec, values):
+    """Why a string sent to an enum parameter is not allowed, or None.
+
+    A literal is its own value. A context value is checked by the values its
+    CONTEXT_VALUES entry lists: each must be in the enum. A context value that
+    lists none is the user's own text or an id, which can be anything, so it
+    is flagged as a literal outside the enum would be.
+    """
+    allowed = ", ".join(sorted(values))
+    if not spec.startswith("$"):
+        if spec in values:
+            return None
+        return "%s wants %r to be one of %s" % (method, label, allowed)
+    listed = actions_mod.CONTEXT_VALUES[spec][2]
+    if listed is None:
+        return "%s wants %r to be one of %s, and %s can send anything" % (
+            method,
+            label,
+            allowed,
+            spec,
+        )
+    outside = [value for value in listed if value not in values]
+    if outside:
+        return "%s wants %r to be one of %s, and %s can send %s" % (
+            method,
+            label,
+            allowed,
+            spec,
+            ", ".join(outside),
+        )
+    return None
+
+
+def _object_shapes(schema, fragment):
+    """The object schemas a value of this fragment may take, one per branch."""
+    fragment = schema._resolve(fragment)
+    if "properties" in fragment:
+        return [fragment]
+    shapes = []
+    for branch in (fragment.get("oneOf") or []) + (fragment.get("anyOf") or []):
+        shapes.extend(_object_shapes(schema, branch))
+    return shapes
+
+
+def _check_object(method, label, fragment, params, schema, problems):
+    """Check an object-valued parameter against the object its schema names.
+
+    A oneOf has one shape per branch, and the field `type` says which branch
+    the object is: pane.move's destination is a tab, a new tab or a new space,
+    and each has its own fields. Without picking the branch, the fields of
+    the destination are never measured at all.
+    """
+    shapes = _object_shapes(schema, fragment)
+    if not shapes:
+        types, _values = schema.types(fragment)
+        if types and "object" not in types:
+            problems.append(
+                "%s wants %r to be %s, the call sends an object"
+                % (method, label, "/".join(sorted(types)))
+            )
+        return
+
+    shape = shapes[0]
+    if len(shapes) > 1:
+        if "type" not in params:
+            problems.append(
+                "%s needs %r, and the call does not send it" % (method, label + ".type")
+            )
+            return
+        allowed = set()
+        chosen = None
+        for candidate in shapes:
+            tag = (candidate.get("properties") or {}).get("type", {})
+            _types, tag_values = schema.types(tag)
+            allowed.update(tag_values)
+            if isinstance(params["type"], str) and params["type"] in tag_values:
+                chosen = candidate
+        if chosen is None:
             problems.append(
                 "%s wants %r to be one of %s"
-                % (call.method, name, ", ".join(sorted(values)))
+                % (method, label + ".type", ", ".join(sorted(allowed)))
             )
-    return problems
+            return
+        shape = chosen
+
+    _check_fields(
+        method,
+        params,
+        shape.get("properties") or {},
+        list(shape.get("required") or []),
+        schema,
+        label + ".",
+        problems,
+    )
 
 
 def check_action(action, schema):

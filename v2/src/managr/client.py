@@ -33,6 +33,47 @@ class HerdrUnavailable(Exception):
     """Herdr could not be reached at all (no socket, no server)."""
 
 
+def listing(result, key):
+    """The list under `key` in a socket result, or an empty one.
+
+    Only the entries that are objects are kept: a row that is not a dict
+    has no fields the overlay can read, and the list is shown without it.
+    """
+    if not isinstance(result, dict):
+        return []
+    value = result.get(key)
+    if not isinstance(value, list):
+        return []
+    return [entry for entry in value if isinstance(entry, dict)]
+
+
+def failure(exc, what):
+    """What the overlay says when a socket call failed.
+
+    `what` names the thing being done, e.g. "cannot move the tab". A
+    rejected request says why; an unreachable Herdr says so; anything else
+    names the exception, because a message that says nothing is worse.
+    """
+    if isinstance(exc, HerdrError):
+        return "%s: %s" % (what, exc.message or exc.code)
+    if isinstance(exc, HerdrUnavailable):
+        return "herdr unreachable: %s" % exc
+    return "%s: %s" % (what, exc.__class__.__name__)
+
+
+def safe_call(client, method, params, what):
+    """Call Herdr and return (result, error). It never raises.
+
+    The overlay has to keep working when a call fails -- the user still has
+    to be able to press Escape -- so a failure comes back as the message to
+    show, and the caller decides what to do with it.
+    """
+    try:
+        return client.call(method, params), ""
+    except Exception as exc:  # noqa: BLE001 - an overlay must not die
+        return None, failure(exc, what)
+
+
 class HerdrClient:
     """A lazily-connected, long-lived socket client."""
 

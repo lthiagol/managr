@@ -38,25 +38,17 @@ fetches it again, so the tree is never staler than the last visit.
 import os
 from dataclasses import dataclass, field
 
-from .client import HerdrError, HerdrUnavailable
+from . import actions as actions_mod
+from .client import listing, safe_call
 
-# The kinds of row in the tree, and the socket method that goes to each one.
-#
-# The parameter names were read off the live server, not guessed: a call
-# with the wrong name is rejected with `missing field`. `workspace.focus`
-# wants `workspace_id`, `tab.focus` wants `tab_id`, `pane.focus` wants
-# `pane_id`, and `agent.focus` wants `target` -- the agent's pane id.
+# The kinds of row in the tree. Each row's socket call is declared in the
+# action map (`actions.FOCUS_*`), and the parameter names are checked there
+# against the live server: a call with the wrong name is accepted and
+# ignored, so the map is the one place they are written down.
 WORKSPACE = "workspace"
 TAB = "tab"
 PANE = "pane"
 AGENT = "agent"
-
-FOCUS_METHODS = {
-    WORKSPACE: "workspace.focus",
-    TAB: "tab.focus",
-    PANE: "pane.focus",
-    AGENT: "agent.focus",
-}
 
 # The two navigatrs. The value is what `Navigatr.kind` says, and the
 # overlay asks it which of the two it is drawing.
@@ -174,14 +166,18 @@ class Navigatr:
     summary: str = ""
 
 
-def _listing(result, key):
-    """The list in a socket result, or an empty one."""
-    if not isinstance(result, dict):
-        return []
-    value = result.get(key)
-    if not isinstance(value, list):
-        return []
-    return [entry for entry in value if isinstance(entry, dict)]
+def _focus(call, target):
+    """The method a row is focused with, and its parameters.
+
+    Both come from the action map, with the row's id in the placeholder: the
+    navigatr does not spell out a parameter name of its own.
+    """
+    return call.method, actions_mod.resolve(call.params, None, None, {"target": target})
+
+
+def _label(entry, id_key):
+    """What a space or a tab is called: its label, else its id, else "?"."""
+    return str(entry.get("label") or _id(entry, id_key) or "?")
 
 
 def _id(entry, key):
@@ -276,11 +272,12 @@ def _pane_row(
             names.append(name)
             status = str(pane.get("agent_status") or "")
 
+    method, params = _focus(actions_mod.FOCUS_PANE, pane_id)
     row = Row(
         kind=PANE,
         label=pane_label,
-        method=FOCUS_METHODS[PANE],
-        params={"pane_id": pane_id},
+        method=method,
+        params=params,
         depth=depth,
         is_last=is_last,
         ancestors_last=ancestors_last,
@@ -297,6 +294,76 @@ def _pane_row(
     row.path = "%s / %s" % (path_prefix, pane_label) if path_prefix else pane_label
     row.cwd = str(pane.get("cwd") or pane.get("foreground_cwd") or "")
     return row, len(names)
+
+
+def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, heading):
+    """The tabs of one space, each with its panes under it.
+
+    The tabs of a space and the orphan tabs are the same rows, and they
+    differ only in where they sit: `depth` is the tab's own depth and its
+    panes sit one deeper, `last` is the index of the last child -- the tabs
+    and the loose panes of a space are its children together, so the flag
+    is decided over both. `space_label` is "" for an orphan tab, whose space
+    is gone. `heading` says whether the tab is a group label (in a space) or
+    a destination (no space above it).
+
+    Returns (rows, panes, agents): the rows in order, and what they hold.
+    """
+    rows = []
+    panes = 0
+    agents = 0
+    for index, tab in enumerate(tabs):
+        tab_id = _id(tab, "tab_id")
+        tab_label = _label(tab, "tab_id")
+        tab_last = index == last
+        tab_panes = panes_by_tab.get(tab_id, [])
+        # What the filter matches a row against, and the path a person reads:
+        # the space above the tab and then the tab -- without the space when
+        # there is none.
+        words = [part for part in (space_label, tab_label) if part]
+        prefix = " ".join(words)
+        path = " / ".join(words)
+
+        pane_rows = []
+        tab_agents = 0
+        for pane_index, pane in enumerate(tab_panes):
+            pane_row, folded = _pane_row(
+                pane,
+                agents_by_pane,
+                depth=depth + 1,
+                is_last=pane_index == len(tab_panes) - 1,
+                ancestors_last=(tab_last,),
+                search_prefix=prefix,
+                path_prefix=path,
+            )
+            tab_agents += folded
+            pane_rows.append(pane_row)
+
+        method, params = _focus(actions_mod.FOCUS_TAB, tab_id)
+        tab_row = Row(
+            kind=TAB,
+            label=tab_label,
+            method=method,
+            params=params,
+            depth=depth,
+            is_last=tab_last,
+            current=bool(tab.get("focused")),
+            # A heading is skipped by the cursor and `enter` never goes to
+            # one: the panes under it are the places. A tab with no space is
+            # the place itself, so it is not a heading.
+            selectable=not heading,
+            # The tab's own status: the aggregate Herdr reports for it.
+            status=str(tab.get("agent_status") or ""),
+            desc=_counts((len(tab_panes), "pane"), (tab_agents, "agent")),
+        )
+        tab_row.search = prefix
+        tab_row.path = path
+        rows.append(tab_row)
+        rows.extend(pane_rows)
+
+        panes += len(tab_panes)
+        agents += tab_agents
+    return rows, panes, agents
 
 
 def build(workspaces, tabs, panes, agents):
@@ -349,7 +416,7 @@ def build(workspaces, tabs, panes, agents):
 
     for space in workspaces:
         space_id = _id(space, "workspace_id")
-        space_label = str(space.get("label") or space_id or "?")
+        space_label = _label(space, "workspace_id")
 
         space_tabs = tabs_by_space.get(space_id, [])
 
@@ -376,50 +443,20 @@ def build(workspaces, tabs, panes, agents):
         # they are collected and added after it.
         under = []
 
-        for index, tab in enumerate(space_tabs):
-            tab_id = _id(tab, "tab_id")
-            tab_label = str(tab.get("label") or tab_id or "?")
-            tab_last = index == children - 1
-            tab_panes = panes_by_tab.get(tab_id, [])
-
-            pane_rows = []
-            tab_agents = 0
-            for pane_index, pane in enumerate(tab_panes):
-                pane_row, folded = _pane_row(
-                    pane,
-                    agents_by_pane,
-                    depth=2,
-                    is_last=pane_index == len(tab_panes) - 1,
-                    ancestors_last=(tab_last,),
-                    search_prefix="%s %s" % (space_label, tab_label),
-                    path_prefix="%s / %s" % (space_label, tab_label),
-                )
-                tab_agents += folded
-                pane_rows.append(pane_row)
-
-            tab_row = Row(
-                kind=TAB,
-                label=tab_label,
-                method=FOCUS_METHODS[TAB],
-                params={"tab_id": tab_id},
-                depth=1,
-                is_last=tab_last,
-                current=bool(tab.get("focused")),
-                # A tab is a group label, not a place: the cursor skips it
-                # and `enter` never goes to one. The panes under it are
-                # the places.
-                selectable=False,
-                # The tab's own status: the aggregate Herdr reports for it.
-                status=str(tab.get("agent_status") or ""),
-                desc=_counts((len(tab_panes), "pane"), (tab_agents, "agent")),
-            )
-            tab_row.search = "%s %s" % (space_label, tab_label)
-            tab_row.path = "%s / %s" % (space_label, tab_label)
-            under.append(tab_row)
-            under.extend(pane_rows)
-
-            space_panes += len(tab_panes)
-            space_agents += tab_agents
+        # A tab in a space is a group label, not a place: the cursor skips it
+        # and `enter` never goes to one. The panes under it are the places.
+        tab_rows, tab_pane_count, tab_agent_count = _tab_rows(
+            space_tabs,
+            panes_by_tab,
+            agents_by_pane,
+            depth=1,
+            last=children - 1,
+            space_label=space_label,
+            heading=True,
+        )
+        under.extend(tab_rows)
+        space_panes += tab_pane_count
+        space_agents += tab_agent_count
 
         for index, pane in enumerate(loose):
             pane_row, folded = _pane_row(
@@ -437,11 +474,12 @@ def build(workspaces, tabs, panes, agents):
             space_panes += 1
             space_agents += folded
 
+        method, params = _focus(actions_mod.FOCUS_SPACE, space_id)
         space_row = Row(
             kind=WORKSPACE,
             label=space_label,
-            method=FOCUS_METHODS[WORKSPACE],
-            params={"workspace_id": space_id},
+            method=method,
+            params=params,
             depth=0,
             current=bool(space.get("focused")),
             # The space's own status: the aggregate Herdr reports for it.
@@ -474,48 +512,20 @@ def build(workspaces, tabs, panes, agents):
     ]
     orphans = len(orphan_tabs) + len(orphan_panes)
 
-    for index, tab in enumerate(orphan_tabs):
-        tab_id = _id(tab, "tab_id")
-        tab_label = str(tab.get("label") or tab_id or "?")
-        tab_last = index == orphans - 1
-        tab_panes = panes_by_tab.get(tab_id, [])
-
-        pane_rows = []
-        tab_agents = 0
-        for pane_index, pane in enumerate(tab_panes):
-            pane_row, folded = _pane_row(
-                pane,
-                agents_by_pane,
-                depth=1,
-                is_last=pane_index == len(tab_panes) - 1,
-                ancestors_last=(tab_last,),
-                search_prefix=tab_label,
-                path_prefix=tab_label,
-            )
-            tab_agents += folded
-            pane_rows.append(pane_row)
-
-        tab_row = Row(
-            kind=TAB,
-            label=tab_label,
-            method=FOCUS_METHODS[TAB],
-            params={"tab_id": tab_id},
-            depth=0,
-            is_last=tab_last,
-            current=bool(tab.get("focused")),
-            # This tab's space is gone, so there is nothing above it and
-            # nothing under it: it is the only row that names that place,
-            # and a place the user cannot go to is a place that is
-            # dropped. So it stays a destination, even though a tab with
-            # a space above it is only a heading.
-            status=str(tab.get("agent_status") or ""),
-            desc=_counts((len(tab_panes), "pane"), (tab_agents, "agent")),
-        )
-        # There is no space to put the space's name in: the space is gone.
-        tab_row.search = tab_label
-        tab_row.path = tab_label
-        rows.append(tab_row)
-        rows.extend(pane_rows)
+    # A tab whose space is gone has nothing above it and nothing under it:
+    # it is the only row that names that place, and a place the user cannot
+    # go to is a place that is dropped. So it stays a destination, even
+    # though a tab with a space above it is only a heading.
+    orphan_rows, _panes, _agents = _tab_rows(
+        orphan_tabs,
+        panes_by_tab,
+        agents_by_pane,
+        depth=0,
+        last=orphans - 1,
+        space_label="",
+        heading=False,
+    )
+    rows.extend(orphan_rows)
 
     for index, pane in enumerate(orphan_panes):
         pane_row, _folded = _pane_row(
@@ -552,12 +562,10 @@ def build_agents(workspaces, tabs, panes, agents):
     """
     space_labels = {}
     for space in workspaces:
-        space_id = _id(space, "workspace_id")
-        space_labels[space_id] = str(space.get("label") or space_id or "?")
+        space_labels[_id(space, "workspace_id")] = _label(space, "workspace_id")
     tab_labels = {}
     for tab in tabs:
-        tab_id = _id(tab, "tab_id")
-        tab_labels[tab_id] = str(tab.get("label") or tab_id or "?")
+        tab_labels[_id(tab, "tab_id")] = _label(tab, "tab_id")
     panes_by_id = {}
     for pane in panes:
         panes_by_id[_id(pane, "pane_id")] = pane
@@ -575,13 +583,14 @@ def build_agents(workspaces, tabs, panes, agents):
         label = _agent_label(agent)
         status = str(agent.get("agent_status") or "")
 
+        # `agent.focus` takes the agent's pane: the agent is in a pane, and
+        # that is what can be focused.
+        method, params = _focus(actions_mod.FOCUS_AGENT, pane_id)
         row = Row(
             kind=AGENT,
             label=label,
-            method=FOCUS_METHODS[AGENT],
-            # `agent.focus` takes the agent's pane: the agent is in a
-            # pane, and that is what can be focused.
-            params={"target": pane_id},
+            method=method,
+            params=params,
             depth=0,
             current=bool(agent.get("focused")),
             status=status,
@@ -639,17 +648,23 @@ def fetch(client, kind=PLACES):
     navigatr says so and stays usable -- the overlay has to keep working,
     because the user still has to be able to press Escape.
     """
-    try:
-        workspaces = _listing(client.call("workspace.list"), "workspaces")
-        tabs = _listing(client.call("tab.list"), "tabs")
-        panes = _listing(client.call("pane.list"), "panes")
-        agents = _listing(client.call("agent.list"), "agents")
-    except HerdrError as exc:
-        return Navigatr([], error="cannot read the session: %s" % (exc.message or exc.code), kind=kind)
-    except HerdrUnavailable as exc:
-        return Navigatr([], error="herdr unreachable: %s" % exc, kind=kind)
-    except Exception as exc:  # noqa: BLE001 - an overlay must not die
-        return Navigatr([], error="cannot read the session: %s" % exc.__class__.__name__, kind=kind)
+    lists = []
+    for call in (
+        actions_mod.LIST_WORKSPACES,
+        actions_mod.LIST_ALL_TABS,
+        actions_mod.LIST_PANES,
+        actions_mod.LIST_AGENTS,
+    ):
+        result, error = safe_call(
+            client,
+            call.method,
+            actions_mod.resolve(call.params),
+            "cannot read the session",
+        )
+        if error:
+            return Navigatr([], error=error, kind=kind)
+        lists.append(listing(result, call.result_key))
+    workspaces, tabs, panes, agents = lists
     if kind == AGENTS:
         rows = build_agents(workspaces, tabs, panes, agents)
         return Navigatr(rows, kind=AGENTS, summary=summary(rows, AGENTS))
@@ -666,14 +681,9 @@ def jump(client, row):
     """
     if not row.method:
         return False, "there is nothing to go to"
-    try:
-        client.call(row.method, dict(row.params))
-    except HerdrError as exc:
-        return False, "cannot go there: %s" % (exc.message or exc.code)
-    except HerdrUnavailable as exc:
-        return False, "herdr unreachable: %s" % exc
-    except Exception as exc:  # noqa: BLE001 - an overlay must not die
-        return False, "cannot go there: %s" % exc.__class__.__name__
+    _result, error = safe_call(client, row.method, dict(row.params), "cannot go there")
+    if error:
+        return False, error
     return True, row.label
 
 
@@ -693,9 +703,9 @@ def jump(client, row):
 # workspace keeps its process alive; Herdr gives it a new public id on the
 # other side.
 
-# The two ways a pane can be split into a tab it is dropped into. Herdr
-# requires one of them: a pane that lands in a tab is a split of it.
-SPLIT_DIRECTIONS = ("right", "down")
+# The two ways a pane can be split into a tab it is dropped into. Defined in
+# actions (the $split placeholder checks against the same list).
+SPLIT_DIRECTIONS = actions_mod.SPLIT_DIRECTIONS
 
 
 def tab_order(rows):
@@ -754,17 +764,13 @@ def move_tab(client, carried, target, rows):
     # to put one last.
     insert_index = target_index if target_index <= carried_index else target_index + 1
 
-    try:
-        client.call(
-            "tab.move",
-            {"tab_id": carried_id, "insert_index": insert_index},
-        )
-    except HerdrError as exc:
-        return False, "cannot move the tab: %s" % (exc.message or exc.code)
-    except HerdrUnavailable as exc:
-        return False, "herdr unreachable: %s" % exc
-    except Exception as exc:  # noqa: BLE001 - an overlay must not die
-        return False, "cannot move the tab: %s" % exc.__class__.__name__
+    move = actions_mod.MOVE_TAB
+    params = actions_mod.resolve(
+        move.params, None, None, {"target": carried_id, "index": insert_index}
+    )
+    _result, error = safe_call(client, move.method, params, "cannot move the tab")
+    if error:
+        return False, error
     return True, carried.label
 
 
@@ -778,31 +784,26 @@ def move_pane(client, carried, target, split="right"):
     if not pane_id:
         return False, "there is nothing to move"
     if target.kind == TAB:
-        destination = {
-            "type": "tab",
-            "tab_id": target.params.get("tab_id", ""),
+        move = actions_mod.MOVE_PANE
+        computed = {
+            "target": pane_id,
+            "tab": target.params.get("tab_id", ""),
             "split": split,
         }
     elif target.kind == WORKSPACE:
-        destination = {
-            "type": "new_tab",
-            "workspace_id": target.params.get("workspace_id", ""),
+        move = actions_mod.MOVE_PANE_TO_SPACE
+        computed = {
+            "target": pane_id,
+            "space": target.params.get("workspace_id", ""),
             "label": carried.label,
         }
     else:
         return False, "drop it on a tab"
 
-    try:
-        result = client.call(
-            "pane.move",
-            {"pane_id": pane_id, "destination": destination, "focus": False},
-        )
-    except HerdrError as exc:
-        return False, "cannot move the pane: %s" % (exc.message or exc.code)
-    except HerdrUnavailable as exc:
-        return False, "herdr unreachable: %s" % exc
-    except Exception as exc:  # noqa: BLE001 - an overlay must not die
-        return False, "cannot move the pane: %s" % exc.__class__.__name__
+    params = actions_mod.resolve(move.params, None, None, computed)
+    result, error = safe_call(client, move.method, params, "cannot move the pane")
+    if error:
+        return False, error
 
     # Herdr answers with what it did, and it says no for a move it did not
     # make. A pane that is already in the target tab, or a zoomed tab, is

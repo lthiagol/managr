@@ -60,7 +60,7 @@ from . import visuals as visuals_mod
 from . import navigatr as navigatr_mod
 from . import custom as custom_mod
 from . import tree as tree_mod
-from .client import HerdrError, HerdrUnavailable
+from .client import failure
 from .table import truncate
 
 ESC = "\x1b"
@@ -3015,16 +3015,8 @@ class Overlay:
             return
         try:
             outcome = executor(self.context, value)
-        except HerdrError as exc:
-            self.message = "%s failed: %s" % (item.action, exc.message)
-            self.message_kind = "err"
-            return
-        except HerdrUnavailable as exc:
-            self.message = "herdr unreachable: %s" % exc
-            self.message_kind = "err"
-            return
         except Exception as exc:  # noqa: BLE001 - an overlay must not die
-            self.message = "%s raised %s" % (item.action, exc.__class__.__name__)
+            self.message = failure(exc, "%s failed" % item.action)
             self.message_kind = "err"
             return
 
@@ -3099,13 +3091,18 @@ class Overlay:
         if layer is None:
             return
         plugin_actions, plugins, error = custom_mod.fetch(self.context.client)
-        entries, skipped = custom_mod.build(
-            self.tree.keymap, plugin_actions, plugins
-        )
         if self.custom_base_items is None:
             # The items the tree had for this layer, kept: a user who gave
             # the layer items of their own keeps them.
             self.custom_base_items = list(layer.items)
+        # The keys of the user's own items are theirs: an entry must not be
+        # given one, or two rows answer to the same key.
+        entries, skipped = custom_mod.build(
+            self.tree.keymap,
+            plugin_actions,
+            plugins,
+            taken=[item.key for item in self.custom_base_items],
+        )
         layer.items = list(self.custom_base_items) + [
             tree_mod.Item(
                 key=entry.key,

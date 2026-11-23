@@ -176,23 +176,50 @@ class Call:
 # A parameter that comes from the context rather than from a literal: the
 # focused pane, the value the user typed, the id an action worked out from an
 # earlier call. The type is what Herdr's schema has to accept.
+#
+# Each entry is (JSON type, resolver, values). `values` is what the placeholder
+# can send, when that is a short fixed list: api_check checks it against an
+# enum parameter. None means the value is an id or the user's own text, which
+# no enum can be measured against.
+# The two ways a pane can be split into a tab it is dropped into. Herdr
+# requires one of them: a pane that lands in a tab is a split of it. Defined
+# here, not in navigatr, because navigatr imports this module; navigatr
+# re-exports it so the two cannot differ.
+SPLIT_DIRECTIONS = ("right", "down")
+
 CONTEXT_VALUES = {
-    "$pane_id": ("string", lambda ctx, value, computed: ctx.pane_id),
-    "$tab_id": ("string", lambda ctx, value, computed: ctx.tab_id),
-    "$workspace_id": ("string", lambda ctx, value, computed: ctx.workspace_id),
-    "$value": ("string", lambda ctx, value, computed: value),
-    "$title": ("string", lambda ctx, value, computed: value or "managr"),
-    "$target": ("string", lambda ctx, value, computed: computed.get("target")),
-    "$index": ("integer", lambda ctx, value, computed: computed.get("index")),
+    "$pane_id": ("string", lambda ctx, value, computed: ctx.pane_id, None),
+    "$tab_id": ("string", lambda ctx, value, computed: ctx.tab_id, None),
+    "$workspace_id": ("string", lambda ctx, value, computed: ctx.workspace_id, None),
+    "$value": ("string", lambda ctx, value, computed: value, None),
+    "$title": ("string", lambda ctx, value, computed: value or "managr", None),
+    "$target": ("string", lambda ctx, value, computed: computed.get("target"), None),
+    "$index": ("integer", lambda ctx, value, computed: computed.get("index"), None),
     # The plugin action the custom layer is running. The rows of that layer
     # are not keymap actions: they are the user's own commands and the
     # plugins' actions, and the overlay says which entry a key stands for
     # before it runs it.
-    "$plugin_id": ("string", lambda ctx, value, computed: _entry_field(ctx, "plugin_id")),
+    "$plugin_id": (
+        "string",
+        lambda ctx, value, computed: _entry_field(ctx, "plugin_id"),
+        None,
+    ),
     "$plugin_action_id": (
         "string",
         lambda ctx, value, computed: _entry_field(ctx, "action_id"),
+        None,
     ),
+    # The ids a rearranging call takes from the row the navigatr picked, not
+    # from the focus: the tab a pane lands in, the space a new tab is made in,
+    # and the split and the label of that destination.
+    "$tab": ("string", lambda ctx, value, computed: computed.get("tab"), None),
+    "$space": ("string", lambda ctx, value, computed: computed.get("space"), None),
+    "$split": (
+        "string",
+        lambda ctx, value, computed: computed.get("split"),
+        SPLIT_DIRECTIONS,
+    ),
+    "$label": ("string", lambda ctx, value, computed: computed.get("label"), None),
 }
 
 
@@ -203,15 +230,24 @@ def _entry_field(ctx, name):
 
 
 def _resolve(params, ctx, value, computed=None):
-    """The parameters a call would send, with the context's values filled in."""
+    """The parameters a call would send, with the context's values filled in.
+
+    An object inside the parameters is filled in too: `pane.move` takes its
+    destination as one, and the destination's ids come from the same place.
+    """
     computed = computed or {}
     out = {}
     for name, spec in params.items():
-        if isinstance(spec, str) and spec.startswith("$"):
-            out[name] = CONTEXT_VALUES[spec][1](ctx, value, computed)
-        else:
-            out[name] = spec
+        out[name] = _resolve_value(spec, ctx, value, computed)
     return out
+
+
+def _resolve_value(spec, ctx, value, computed):
+    if isinstance(spec, dict):
+        return _resolve(spec, ctx, value, computed)
+    if isinstance(spec, str) and spec.startswith("$"):
+        return CONTEXT_VALUES[spec][1](ctx, value, computed)
+    return spec
 
 
 def resolve(params, ctx=None, value=None, computed=None):
@@ -287,28 +323,60 @@ LIST_AGENTS = Call("agent.list", {}, result_key="agents")
 LIST_PLUGIN_ACTIONS = Call("plugin.action.list", {}, result_key="actions")
 LIST_PLUGINS = Call("plugin.list", {}, result_key="plugins")
 
-# The calls the navigatr makes when something is rearranged. They are not
-# actions: the destination is picked in the tree and not in a layer, so the
-# call is written down here with a placeholder for the id the tree picked,
-# and the check covers the shape of it -- a method Herdr does not have is a
-# method Herdr does not have, whatever it is called from.
+# The calls the navigatr makes. They are not actions: the navigatr picks its
+# destination in the tree and not in a layer. They are declared here anyway,
+# so the navigatr sends what the map says, and api_check measures them: a
+# parameter the navigatr sent under a name Herdr ignores would otherwise do
+# nothing, and say it worked.
+#
+# The ids are placeholders the navigatr fills in from the row it picked (the
+# "$target", "$tab", "$space" ... of CONTEXT_VALUES), so nothing is typed out
+# twice.
+LIST_ALL_TABS = Call("tab.list", {}, result_key="tabs")
+LIST_PANES = Call("pane.list", {}, result_key="panes")
+
+FOCUS_SPACE = Call("workspace.focus", {"workspace_id": "$target"})
+FOCUS_TAB = Call("tab.focus", {"tab_id": "$target"})
+FOCUS_PANE = Call("pane.focus", {"pane_id": "$target"})
+FOCUS_AGENT = Call("agent.focus", {"target": "$target"})
+
+MOVE_TAB = Call("tab.move", {"tab_id": "$target", "insert_index": "$index"})
+# A pane goes into a tab it is split into, or into a new tab of a space: the
+# two destinations are two calls, because they are two shapes of object.
 MOVE_PANE = Call(
     "pane.move",
     {
-        "pane_id": "$pane_id",
-        "destination": {"type": "tab", "tab_id": "", "split": "right"},
+        "pane_id": "$target",
+        "destination": {"type": "tab", "tab_id": "$tab", "split": "$split"},
         "focus": False,
     },
 )
-MOVE_TAB = Call("tab.move", {"tab_id": "", "insert_index": 0})
+MOVE_PANE_TO_SPACE = Call(
+    "pane.move",
+    {
+        "pane_id": "$target",
+        "destination": {"type": "new_tab", "workspace_id": "$space", "label": "$label"},
+        "focus": False,
+    },
+)
 
 # The calls that are not part of any action: they fetch data rather than
-# doing something. The check covers them too, because a method Herdr does not
-# have is a method Herdr does not have, whatever it is called from.
+# doing something, or they are the navigatr's. The check covers them too,
+# because a method Herdr does not have is a method Herdr does not have,
+# whatever it is called from.
 EXTRA_CALLS = {
     "list_plugin_actions": LIST_PLUGIN_ACTIONS,
     "list_plugins": LIST_PLUGINS,
+    "navigatr_spaces": LIST_WORKSPACES,
+    "navigatr_tabs": LIST_ALL_TABS,
+    "navigatr_panes": LIST_PANES,
+    "navigatr_agents": LIST_AGENTS,
+    "navigatr_focus_space": FOCUS_SPACE,
+    "navigatr_focus_tab": FOCUS_TAB,
+    "navigatr_focus_pane": FOCUS_PANE,
+    "navigatr_focus_agent": FOCUS_AGENT,
     "move_pane": MOVE_PANE,
+    "move_pane_to_space": MOVE_PANE_TO_SPACE,
     "move_tab": MOVE_TAB,
 }
 
@@ -341,18 +409,6 @@ class Context:
         self.workspace_id = pane.get("workspace_id") or self.workspace_id
         self.cwd = pane.get("cwd") or pane.get("foreground_cwd") or self.cwd
 
-    # -- lookups used by more than one executor ----------------------------
-
-    def tabs(self):
-        result = self.client.call(LIST_TABS.method, _resolve(LIST_TABS.params, self, None))
-        return result.get(LIST_TABS.result_key, [])
-
-    def workspaces(self):
-        result = self.client.call(
-            LIST_WORKSPACES.method, _resolve(LIST_WORKSPACES.params, self, None)
-        )
-        return result.get(LIST_WORKSPACES.result_key, [])
-
 
 # -- the runners ------------------------------------------------------------
 #
@@ -376,96 +432,126 @@ def _outcome(action, result, value):
     return Outcome(_format(action.message, value), keep_open=action.keep_open)
 
 
-def _run_relative_tab(action, ctx, value):
-    """Focus the tab before or after this one, wrapping around."""
+def _list_then_focus(action, ctx, value, *, empty, id_keys, pick, shown):
+    """List the things, pick one and focus it: the shape the runners share.
+
+    `pick` takes the list and returns the index of the entry the user meant,
+    or None when the typed value is not a number. `id_keys` are the fields
+    that hold the id the focus call takes, the first one that is set wins.
+    `shown` says what the overlay reports the focus went to.
+    """
     list_call, focus_call = action.calls
-    tabs = ctx.client.call(
+    items = ctx.client.call(
         list_call.method, _resolve(list_call.params, ctx, value)
     ).get(list_call.result_key, [])
-    if not tabs:
-        return Outcome("no tabs")
-    index = next((i for i, t in enumerate(tabs) if t.get("tab_id") == ctx.tab_id), 0)
-    target = tabs[(index + action.offset) % len(tabs)]
+    if not items:
+        return Outcome(empty)
+    index = pick(items)
+    if index is None:
+        # A typed word is refused with a word. Converting it raised, and the
+        # overlay said "raised ValueError" about a key the user had pressed.
+        return Outcome("%s is not a number" % value, keep_open=True, kind="err")
+    item = items[index]
+    target = next((str(item[key]) for key in id_keys if item.get(key)), "")
     ctx.client.call(
         focus_call.method,
-        _resolve(focus_call.params, ctx, value, {"target": target["tab_id"]}),
+        _resolve(focus_call.params, ctx, value, {"target": target}),
     )
-    return Outcome(target.get("label") or target["tab_id"], keep_open=True)
+    return Outcome(shown(item, target), keep_open=True)
+
+
+def _step(items, id_key, current, offset):
+    """The index `offset` places from the current item, wrapping around.
+
+    When the current item is not in the list it counts from the first one.
+    """
+    index = next((i for i, item in enumerate(items) if item.get(id_key) == current), 0)
+    return (index + offset) % len(items)
+
+
+def _numbered(value, count):
+    """The index a typed 1-based number names, kept in the list; None if it is not a number."""
+    try:
+        number = int(value or 1)
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(count - 1, number - 1))
+
+
+def _labelled(item, target):
+    """A tab or a space is shown by its label, and by its id when it has none."""
+    return item.get("label") or target
+
+
+def _agent_name(item, target):
+    return item.get("agent", "agent")
+
+
+def _run_relative_tab(action, ctx, value):
+    """Focus the tab before or after this one, wrapping around."""
+    return _list_then_focus(
+        action,
+        ctx,
+        value,
+        empty="no tabs",
+        id_keys=("tab_id",),
+        pick=lambda tabs: _step(tabs, "tab_id", ctx.tab_id, action.offset),
+        shown=_labelled,
+    )
 
 
 def _run_relative_workspace(action, ctx, value):
     """Focus the space before or after this one, wrapping around."""
-    list_call, focus_call = action.calls
-    spaces = ctx.client.call(
-        list_call.method, _resolve(list_call.params, ctx, value)
-    ).get(list_call.result_key, [])
-    if not spaces:
-        return Outcome("no workspaces")
-    index = next(
-        (i for i, w in enumerate(spaces) if w.get("workspace_id") == ctx.workspace_id), 0
+    return _list_then_focus(
+        action,
+        ctx,
+        value,
+        empty="no workspaces",
+        id_keys=("workspace_id",),
+        pick=lambda spaces: _step(spaces, "workspace_id", ctx.workspace_id, action.offset),
+        shown=_labelled,
     )
-    target = spaces[(index + action.offset) % len(spaces)]
-    ctx.client.call(
-        focus_call.method,
-        _resolve(focus_call.params, ctx, value, {"target": target["workspace_id"]}),
-    )
-    return Outcome(target.get("label") or target["workspace_id"], keep_open=True)
 
 
 def _run_switch_tab(action, ctx, value):
     """Jump to a tab by its 1-based number in the current workspace."""
-    list_call, focus_call = action.calls
-    tabs = ctx.client.call(
-        list_call.method, _resolve(list_call.params, ctx, value)
-    ).get(list_call.result_key, [])
-    if not tabs:
-        return Outcome("no tabs")
-    index = max(0, min(len(tabs) - 1, int(value or 1) - 1))
-    target = tabs[index]
-    ctx.client.call(
-        focus_call.method,
-        _resolve(focus_call.params, ctx, value, {"target": target["tab_id"]}),
+    return _list_then_focus(
+        action,
+        ctx,
+        value,
+        empty="no tabs",
+        id_keys=("tab_id",),
+        pick=lambda tabs: _numbered(value, len(tabs)),
+        shown=_labelled,
     )
-    return Outcome(target.get("label") or target["tab_id"], keep_open=True)
 
 
 def _run_switch_workspace(action, ctx, value):
     """Jump to a workspace by its 1-based number."""
-    list_call, focus_call = action.calls
-    spaces = ctx.client.call(
-        list_call.method, _resolve(list_call.params, ctx, value)
-    ).get(list_call.result_key, [])
-    if not spaces:
-        return Outcome("no workspaces")
-    index = max(0, min(len(spaces) - 1, int(value or 1) - 1))
-    target = spaces[index]
-    ctx.client.call(
-        focus_call.method,
-        _resolve(focus_call.params, ctx, value, {"target": target["workspace_id"]}),
+    return _list_then_focus(
+        action,
+        ctx,
+        value,
+        empty="no workspaces",
+        id_keys=("workspace_id",),
+        pick=lambda spaces: _numbered(value, len(spaces)),
+        shown=_labelled,
     )
-    return Outcome(target.get("label") or target["workspace_id"], keep_open=True)
 
 
 def _run_focus_agent(action, ctx, value):
     """Focus an agent by its 1-based number."""
-    list_call, focus_call = action.calls
-    agents = ctx.client.call(
-        list_call.method, _resolve(list_call.params, ctx, value)
-    ).get(list_call.result_key, [])
-    if not agents:
-        return Outcome("no agents")
-    index = max(0, min(len(agents) - 1, int(value or 1) - 1))
-    agent = agents[index]
-    ctx.client.call(
-        focus_call.method,
-        _resolve(
-            focus_call.params,
-            ctx,
-            value,
-            {"target": agent.get("pane_id") or agent.get("agent")},
-        ),
+    return _list_then_focus(
+        action,
+        ctx,
+        value,
+        empty="no agents",
+        # An agent is focused by its pane. An agent the list gives no pane for
+        # is focused by its name, as it always was.
+        id_keys=("pane_id", "agent"),
+        pick=lambda agents: _numbered(value, len(agents)),
+        shown=_agent_name,
     )
-    return Outcome(agent.get("agent", "agent"), keep_open=True)
 
 
 def _run_move_tab(action, ctx, value):
@@ -793,7 +879,7 @@ ACTIONS = {
     ),
     "next_tab": Action(
         "next_tab",
-        [LIST_TABS, Call("tab.focus", {"tab_id": "$target"})],
+        [LIST_TABS, FOCUS_TAB],
         safe=True,
         keep_open=True,
         runner=_run_relative_tab,
@@ -801,7 +887,7 @@ ACTIONS = {
     ),
     "previous_tab": Action(
         "previous_tab",
-        [LIST_TABS, Call("tab.focus", {"tab_id": "$target"})],
+        [LIST_TABS, FOCUS_TAB],
         safe=True,
         keep_open=True,
         runner=_run_relative_tab,
@@ -823,7 +909,7 @@ ACTIONS = {
     ),
     "switch_tab": Action(
         "switch_tab",
-        [LIST_TABS, Call("tab.focus", {"tab_id": "$target"})],
+        [LIST_TABS, FOCUS_TAB],
         safe=True,
         keep_open=True,
         runner=_run_switch_tab,
@@ -856,7 +942,7 @@ ACTIONS = {
     ),
     "previous_workspace": Action(
         "previous_workspace",
-        [LIST_WORKSPACES, Call("workspace.focus", {"workspace_id": "$target"})],
+        [LIST_WORKSPACES, FOCUS_SPACE],
         safe=True,
         keep_open=True,
         runner=_run_relative_workspace,
@@ -864,7 +950,7 @@ ACTIONS = {
     ),
     "next_workspace": Action(
         "next_workspace",
-        [LIST_WORKSPACES, Call("workspace.focus", {"workspace_id": "$target"})],
+        [LIST_WORKSPACES, FOCUS_SPACE],
         safe=True,
         keep_open=True,
         runner=_run_relative_workspace,
@@ -872,7 +958,7 @@ ACTIONS = {
     ),
     "switch_workspace": Action(
         "switch_workspace",
-        [LIST_WORKSPACES, Call("workspace.focus", {"workspace_id": "$target"})],
+        [LIST_WORKSPACES, FOCUS_SPACE],
         safe=True,
         keep_open=True,
         runner=_run_switch_workspace,
@@ -891,7 +977,7 @@ ACTIONS = {
     ),
     "focus_agent": Action(
         "focus_agent",
-        [LIST_AGENTS, Call("agent.focus", {"target": "$target"})],
+        [LIST_AGENTS, FOCUS_AGENT],
         safe=True,
         needs_input="agent number",
         keep_open=True,

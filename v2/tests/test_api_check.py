@@ -16,12 +16,14 @@ Run: python3 tests/test_api_check.py
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from managr import actions as actions_mod  # noqa: E402
 from managr import apicheck  # noqa: E402
+from managr import navigatr as navigatr_mod  # noqa: E402
 
 # The methods that only move the focus or read the state.  An action that
 # uses one of these is safe to call on a live session; anything else is not.
@@ -404,6 +406,209 @@ class TestTheCustomLayer(unittest.TestCase):
     def test_the_custom_actions_are_in_the_map(self):
         for name in ("invoke_plugin_action", "run_shell_command", "run_window_command"):
             self.assertIn(name, actions_mod.EXECUTORS, name)
+
+
+class RecordingClient:
+    """A client that answers every call with nothing, and keeps the calls."""
+
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, params=None):
+        self.calls.append((method, params))
+        return {}
+
+
+class TestTheNavigatrSendsWhatTheMapDeclares(unittest.TestCase):
+    """The navigatr's socket calls come from the action map, not from its own text.
+
+    A parameter name the navigatr typed out itself would be checked by
+    nothing: Herdr accepts an extra field and ignores it, so the move would
+    do nothing and say it worked. These tests rename a parameter in the map
+    and expect the navigatr to send the new name.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = apicheck.Schema(apicheck.recorded_schema())
+
+    def _rows(self):
+        workspaces = [{"workspace_id": "w1", "label": "one"}]
+        tabs = [
+            {"tab_id": "w1:t1", "label": "a", "workspace_id": "w1"},
+            {"tab_id": "w1:t2", "label": "b", "workspace_id": "w1"},
+        ]
+        panes = [
+            {"pane_id": "w1:p1", "workspace_id": "w1", "tab_id": "w1:t1"},
+            {"pane_id": "w1:p2", "workspace_id": "w1", "tab_id": "w1:t2"},
+        ]
+        return navigatr_mod.build(workspaces, tabs, panes, [])
+
+    def _row(self, rows, kind, label):
+        return next(row for row in rows if row.kind == kind and row.label == label)
+
+    def test_the_navigatr_calls_are_in_the_schema(self):
+        # Named, so the loop cannot pass on an empty list of names.
+        names = (
+            "navigatr_spaces",
+            "navigatr_tabs",
+            "navigatr_panes",
+            "navigatr_agents",
+            "navigatr_focus_space",
+            "navigatr_focus_tab",
+            "navigatr_focus_pane",
+            "navigatr_focus_agent",
+            "move_pane_to_space",
+        )
+        for name in names:
+            self.assertIn(name, actions_mod.EXTRA_CALLS, name)
+            call = actions_mod.EXTRA_CALLS[name]
+            self.assertEqual(apicheck.check_call(call, self.schema), [], name)
+
+    def test_move_tab_sends_the_parameter_the_map_declares(self):
+        rows = self._rows()
+        carried = self._row(rows, navigatr_mod.TAB, "a")
+        target = self._row(rows, navigatr_mod.TAB, "b")
+        params = {"tab_id": "$target", "index_renamed": "$index"}
+        client = RecordingClient()
+        with mock.patch.object(actions_mod.MOVE_TAB, "params", params):
+            ok, _message = navigatr_mod.move_tab(client, carried, target, rows)
+        self.assertTrue(ok)
+        # "b" is after "a", so the index that lands "a" where "b" is counts
+        # the moved tab as still in the list: two.
+        self.assertEqual(client.calls, [("tab.move", {"tab_id": "w1:t1", "index_renamed": 2})])
+
+    def test_move_pane_sends_the_parameter_the_map_declares(self):
+        rows = self._rows()
+        carried = self._row(rows, navigatr_mod.PANE, "w1:p1")
+        target = self._row(rows, navigatr_mod.TAB, "b")
+        params = {
+            "pane_key": "$target",
+            "destination": {"type": "tab", "tab_id": "$tab", "split": "$split"},
+            "focus": False,
+        }
+        client = RecordingClient()
+        with mock.patch.object(actions_mod.MOVE_PANE, "params", params):
+            ok, _message = navigatr_mod.move_pane(client, carried, target)
+        self.assertTrue(ok)
+        self.assertEqual(
+            client.calls,
+            [
+                (
+                    "pane.move",
+                    {
+                        "pane_key": "w1:p1",
+                        "destination": {"type": "tab", "tab_id": "w1:t2", "split": "right"},
+                        "focus": False,
+                    },
+                )
+            ],
+        )
+
+    def test_jump_sends_the_parameter_the_map_declares(self):
+        params = {"pane_key": "$target"}
+        with mock.patch.object(actions_mod.FOCUS_PANE, "params", params):
+            rows = self._rows()
+            row = self._row(rows, navigatr_mod.PANE, "w1:p2")
+            client = RecordingClient()
+            ok, _message = navigatr_mod.jump(client, row)
+        self.assertTrue(ok)
+        self.assertEqual(client.calls, [("pane.focus", {"pane_key": "w1:p2"})])
+
+
+
+class TestNestedParameters(unittest.TestCase):
+    """An object inside a parameter is measured field by field too.
+
+    `pane.move`'s destination is an object whose fields depend on its `type`.
+    Checking only the top-level names left every one of them unmeasured: a
+    renamed field was accepted and ignored, like any other extra field.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = apicheck.Schema(apicheck.recorded_schema())
+
+    def _move(self, destination):
+        return actions_mod.Call(
+            "pane.move", {"pane_id": "$target", "destination": destination}
+        )
+
+    def test_the_real_pane_move_destinations_are_in_the_schema(self):
+        self.assertEqual(
+            apicheck.check_call(actions_mod.MOVE_PANE, self.schema), []
+        )
+        self.assertEqual(
+            apicheck.check_call(actions_mod.MOVE_PANE_TO_SPACE, self.schema), []
+        )
+
+    def test_a_renamed_field_inside_a_destination_is_caught(self):
+        call = self._move({"type": "tab", "tabid": "$tab", "split": "$split"})
+        problems = apicheck.check_call(call, self.schema)
+        self.assertTrue(any("destination.tabid" in p for p in problems), problems)
+        self.assertTrue(any("destination.tab_id" in p for p in problems), problems)
+
+    def test_a_bad_enum_value_inside_a_destination_is_caught(self):
+        call = self._move({"type": "nope"})
+        problems = apicheck.check_call(call, self.schema)
+        self.assertTrue(problems)
+        self.assertIn("destination.type", problems[0])
+        self.assertIn("tab", problems[0])
+
+    def test_a_bad_literal_split_inside_a_destination_is_caught(self):
+        call = self._move({"type": "tab", "tab_id": "$tab", "split": "sideways"})
+        problems = apicheck.check_call(call, self.schema)
+        self.assertTrue(any("destination.split" in p for p in problems), problems)
+
+
+class TestContextValuesAgainstEnums(unittest.TestCase):
+    """A placeholder sent into an enum is checked by the values it can take.
+
+    A user-typed placeholder (`$value`) can take anything, so it is flagged
+    against an enum, as a literal outside it would be. A context value
+    checks the values its CONTEXT_VALUES entry lists.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = apicheck.Schema(apicheck.recorded_schema())
+
+    def _split(self, direction):
+        return actions_mod.Call(
+            "pane.split",
+            {"direction": direction, "target_pane_id": "$pane_id", "focus": True},
+        )
+
+    def test_a_user_typed_value_against_an_enum_is_flagged(self):
+        problems = apicheck.check_call(self._split("$value"), self.schema)
+        self.assertTrue(any("direction" in p for p in problems), problems)
+
+    def test_a_context_value_listing_a_value_outside_the_enum_is_flagged(self):
+        listed = ("right", "sideways")
+        resolver = actions_mod.CONTEXT_VALUES["$split"][1]
+        with mock.patch.dict(
+            actions_mod.CONTEXT_VALUES, {"$split": ("string", resolver, listed)}
+        ):
+            problems = apicheck.check_call(actions_mod.MOVE_PANE, self.schema)
+        self.assertTrue(any("destination.split" in p for p in problems), problems)
+        self.assertTrue(any("sideways" in p for p in problems), problems)
+
+    def test_a_context_value_listing_only_values_inside_the_enum_passes(self):
+        listed = ("right", "down")
+        resolver = actions_mod.CONTEXT_VALUES["$split"][1]
+        with mock.patch.dict(
+            actions_mod.CONTEXT_VALUES, {"$split": ("string", resolver, listed)}
+        ):
+            problems = apicheck.check_call(actions_mod.MOVE_PANE, self.schema)
+        self.assertEqual(problems, [])
+
+    def test_the_navigatr_and_the_split_placeholder_share_one_list(self):
+        # A copy in each module lets a value be added to one and not the
+        # other: the placeholder would then send a split api_check never saw.
+        self.assertIs(navigatr_mod.SPLIT_DIRECTIONS, actions_mod.SPLIT_DIRECTIONS)
+        self.assertEqual(
+            actions_mod.CONTEXT_VALUES["$split"][2], actions_mod.SPLIT_DIRECTIONS
+        )
 
 
 if __name__ == "__main__":

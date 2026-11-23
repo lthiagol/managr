@@ -736,6 +736,31 @@ class TestActions(unittest.TestCase):
         self.assertEqual(fake.focused, ["w1:t1"])
         self.assertTrue(outcome.keep_open)
 
+    def test_a_typed_word_for_a_number_is_refused_not_raised(self):
+        # `int("two words")` raised, and the overlay said "raised ValueError"
+        # about a key the user had pressed. The answer is a refusal.
+        class Fake:
+            def __init__(self):
+                self.focused = []
+
+            def call(self, method, params=None):
+                if method == "tab.list":
+                    return {"tabs": [{"tab_id": "w1:t1"}, {"tab_id": "w1:t2"}]}
+                if method == "agent.list":
+                    return {"agents": [{"agent": "codex", "pane_id": "w1:p1"}]}
+                if method in ("tab.focus", "agent.focus"):
+                    self.focused.append(method)
+                    return {}
+                raise AssertionError("unexpected method %s" % method)
+
+        for name in ("switch_tab", "focus_agent"):
+            fake = Fake()
+            ctx = actions_mod.Context(fake, workspace_id="w1", tab_id="w1:t1")
+            outcome = actions_mod.EXECUTORS[name](ctx, "two words")
+            self.assertEqual(outcome.kind, "err", name)
+            self.assertIn("not a number", outcome.message, name)
+            self.assertEqual(fake.focused, [], name)
+
 
 class TabBar:
     """A tab bar that behaves the way Herdr's does.
@@ -6317,6 +6342,27 @@ class TestCustomLayer(unittest.TestCase):
         self.assertNotIn("?", custom_mod.ENTRY_KEYS, "the pool took the reference key")
         for key in custom_mod.ENTRY_KEYS:
             self.assertEqual(len(key), 1, "the entry key %r is not one character" % key)
+
+    def test_a_users_own_item_keeps_its_key_in_the_custom_layer(self):
+        # The layer's own item holds "a"; the plugin's action must take
+        # another key, or pressing "a" runs the plugin action and not the
+        # user's item.
+        overlay, _ = self._overlay()
+        layer = overlay.tree.layers["custom"]
+        layer.items.append(
+            tree_mod.Item(key="a", desc="my own item", action="zoom", layer="custom")
+        )
+        self._open(overlay)
+        items = overlay.tree.layers["custom"].items
+        mine = [item for item in items if item.desc == "my own item"]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0].key, "a")
+        self.assertIsNone(overlay._custom_entry(mine[0]), "the user's key runs a plugin action")
+        plugin = [item for item in items if item.action == "invoke_plugin_action"]
+        self.assertTrue(plugin, "the plugin's action is not in the layer")
+        self.assertNotEqual(plugin[0].key, "a", "the plugin's action took the user's key")
+        given = [item.key for item in items if item.key]
+        self.assertEqual(len(given), len(set(given)), "a key is used twice")
 
     def test_the_entry_key_pool_has_no_duplicates(self):
         # A key used twice makes one of the two entries unreachable, and
