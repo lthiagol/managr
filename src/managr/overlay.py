@@ -1190,21 +1190,27 @@ class Overlay:
                 self._row_colour(self.palette.accent, on_band),
                 close,
             )
+        # The status is a right-hand column: it is drawn at the end of the
+        # row, after the label, and it outlasts the description when the row
+        # is cut (see `parts` below). Its width is the same on every row of
+        # the tree, so the description of every row ends in one column.
+        slot = self._status_slot()
         status = ""
         status_colour = ""
         if row.status:
-            # The status is a right-hand column: it is drawn at the end of
-            # the row, after the label, and it outlasts the description
-            # when the row is cut (see `parts` below).
-            #
             # The separator is only there when there is a glyph: a status
-            # with no glyph of its own would leave two spaces at the end
-            # of the row, and they would be counted in the width budget.
+            # with no glyph of its own is blanks in the column (below), not
+            # two spaces and a gap where a glyph should be.
             category = navigatr_mod.status_category(row.status)
             glyph = self.visuals.status_icon(category)
             if glyph:
                 status = "  %s" % glyph
                 status_colour = self.visuals.status_colour(category)
+        if slot:
+            # A row with no status keeps the column as blanks. Without them
+            # its description would end a few columns to the right of the
+            # descriptions above and below it.
+            status += " " * (slot - table.visible_width(status))
         # The label is the session's own data: a pane title can hold an
         # escape sequence, and a program running in a pane could colour
         # the overlay. The trust boundary moved when the tree started
@@ -1252,11 +1258,15 @@ class Overlay:
         #
         # The parts are listed in the order they are drawn -- the
         # description, then the status -- and carry the order they are
-        # given up as their priority.
+        # given up as their priority. Both are at the right-hand end: the
+        # description is right-aligned against the status column, so the
+        # gap between the name and the description is whatever is left
+        # over, and it is never less than the two spaces the description
+        # starts with.
         parts = []
         if desc:
             parts.append(
-                (desc, 0, False, self._row_colour(self.palette.hint, on_band), False)
+                (desc, 0, False, self._row_colour(self.palette.hint, on_band), True)
             )
         if status:
             # The status is drawn at the right-hand end of the row, so the
@@ -1292,6 +1302,31 @@ class Overlay:
         return self._band(
             table.truncate(line, width, close=not on_band), width, on_band
         )
+
+    def _status_slot(self):
+        """The width of the tree's status column, or 0 when it has none.
+
+        Once any row of the tree has a glyph to draw, every row keeps the
+        column: a row with no status, or a status with no glyph, is blanks
+        there. The descriptions are right-aligned against the column, so
+        without the blanks they would be ragged again.
+
+        The width is set by the whole tree, not by the rows on screen: a
+        filter that hides the rows with statuses must not move the column.
+        With no glyph anywhere there is no column, and no room is kept.
+        """
+        if self.navigatr is None:
+            return 0
+        widths = [
+            table.visible_width("  %s" % glyph)
+            for glyph in (
+                self.visuals.status_icon(navigatr_mod.status_category(row.status))
+                for row in self.navigatr.rows
+                if row.status
+            )
+            if glyph
+        ]
+        return max(widths, default=0)
 
     def _cursor_colour(self, index):
         """The colour of the row the cursor is on, or "".

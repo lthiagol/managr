@@ -19,9 +19,6 @@ Open items, roughly in order of value. The reasons behind what exists are in
 
 ## Finish the navigatrs
 
-- **The places tree's description is ragged.** The status is a column, but the
-  counts ("2 tabs · 3 panes") follow the name, so they do not line up.
-  Right-aligning them would give the tree a second column.
 - **A tab cannot be moved into another space, and the plugin says so.**
   `tab.move` takes an `insert_index` and nothing else, counted inside the tab's
   own space. It *could* be emulated (`tab.create` in the target space,

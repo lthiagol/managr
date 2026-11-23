@@ -28,6 +28,7 @@ from managr import keymap as keymap_mod  # noqa: E402
 from managr import merge as merge_mod  # noqa: E402
 from managr import navigatr as navigatr_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402
+from managr import table as table_mod  # noqa: E402
 from managr import tomlite  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
@@ -3878,6 +3879,77 @@ class TestNavigatrLayout(NavigatrTestCase):
         pane = next(line for line in lines if "zsh" in line)
         self.assertNotIn("●", pane)
 
+    def test_the_descriptions_end_in_one_column(self):
+        # The description is right-aligned against the status column, so
+        # every row that has one ends in the same screen column. The counts
+        # of a tab or a space have no status here and end in it too: that
+        # is what the column is for. The labels are of different lengths,
+        # so a description that followed its label would be ragged.
+        overlay, _ = self._overlay()
+        rows = self._open_expanded(overlay).rows
+        lines = self._tree_lines(overlay)
+        self.assertEqual(len(lines), len(rows))
+        ends = []
+        for row, line in zip(rows, lines):
+            if not row.desc:
+                continue
+            end = table_mod.visible_width(line[: line.index(row.desc) + len(row.desc)])
+            ends.append((row.label, bool(row.status), end))
+        self.assertTrue(
+            any(has for _, has, _ in ends), "no described row has a status"
+        )
+        self.assertTrue(
+            any(not has for _, has, _ in ends), "every described row has a status"
+        )
+        self.assertEqual(
+            len({end for _, _, end in ends}),
+            1,
+            "the descriptions end in different columns: %r" % ends,
+        )
+
+    def test_a_description_that_leaves_less_than_two_columns_is_dropped_whole(self):
+        # The description starts with two columns of gap, and it is dropped
+        # whole when the name and that gap leave no room for it: it is never
+        # cut in half. At the width that just fits it is drawn, two columns
+        # after the name; one column less and it is gone, and the name is
+        # whole.
+        overlay, _ = self._overlay()
+        self._open(overlay)
+        row = navigatr_mod.Row(kind="pane", label="pane-name", desc="opencode")
+        plain = ANSI.sub("", overlay._navigatr_line(row, -1, 100))
+        label_end = plain.index("pane-name") + len("pane-name")
+        fits = label_end + 2 + len("opencode")
+
+        line = ANSI.sub("", overlay._navigatr_line(row, -1, fits))
+        self.assertIn("opencode", line, "the description is not drawn: %r" % line)
+        gap = table_mod.visible_width(line[label_end : line.index("opencode")])
+        self.assertGreaterEqual(gap, 2, "the gap after the name is %d: %r" % (gap, line))
+
+        line = ANSI.sub("", overlay._navigatr_line(row, -1, fits - 1))
+        self.assertNotIn(
+            "opencode", line, "the description was cut instead of dropped: %r" % line
+        )
+        self.assertIn("pane-name", line, "the name was cut: %r" % line)
+        self.assertNotIn("...", line, "the row ends in an ellipsis: %r" % line)
+
+    def test_the_agents_list_is_drawn_as_it_was(self):
+        # The status column belongs to the tree. The agents list has its own
+        # layout, and the tree's column must not reach it: these are its
+        # rows, as they were before the description was right-aligned.
+        overlay, _ = self._overlay()
+        self._open_agents(overlay)
+        rows = overlay.navigatr.rows
+        wide = [
+            ANSI.sub("", overlay._agent_line(row, i, 52, str(i + 1)))
+            for i, row in enumerate(rows)
+        ]
+        narrow = [
+            ANSI.sub("", overlay._agent_line(row, i, 24, str(i + 1)))
+            for i, row in enumerate(rows)
+        ]
+        self.assertEqual(wide, ["  >   1 ● idle    opencode                dev › code"])
+        self.assertEqual(narrow, ["  >   1 ● opencode      "])
+
     def test_the_kind_is_readable_without_the_icons(self):
         # The glyphs are the only thing that says a row is a space, a tab
         # or a pane. With them off, the kind has to be spelled out: the
@@ -4510,24 +4582,24 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         # the footer promises the keys that name the spaces, and a number
         # that is not on the screen is a promise the overlay cannot keep.
         #
-        # The row is measured at the width it really has, so the sample is
-        # one column short of the row: the description has to go, and the
-        # number and the label stay.
-        overlay, _ = self._overlay(columns=200)
-        self._open(overlay)
-        branch = overlay.visuals.marker("branch") or overlay_mod.DEFAULT_BRANCH
-        row = next(
-            line for line in self._lines(overlay)
-            if branch in line and "dev" in line
-        )
-        natural = display_width(frame_content(row).rstrip())
-        # One column less than the row needs.
-        overlay, _ = self._overlay(columns=natural + 2)
-        self._open(overlay)
-        row = next(
-            line for line in self._lines(overlay)
-            if branch in line and "dev" in line
-        )
+        # The description is right-aligned, so the row fills the terminal
+        # whatever its width: its end is not a measure of what it needs.
+        # The width it needs is found instead -- the narrowest terminal
+        # the description is in -- and the sample is one column short.
+        branch = overlay_mod.DEFAULT_BRANCH
+
+        def dev_row(columns):
+            overlay, _ = self._overlay(columns=columns)
+            self._open(overlay)
+            branch_marker = overlay.visuals.marker("branch") or branch
+            return next(
+                (line for line in self._lines(overlay)
+                 if branch_marker in line and "dev" in line),
+                "",
+            )
+
+        natural = next(c for c in range(10, 200) if "2 tabs" in dev_row(c))
+        row = dev_row(natural - 1)
         self.assertIn("1 ", row, "the number gave up its room: %r" % row)
         self.assertNotIn(
             "2 tabs", row, "the description outlived the number: %r" % row

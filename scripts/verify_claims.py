@@ -1606,13 +1606,13 @@ def check_navigatr_current_marker_guard_is_real():
             "                self._row_colour(self.palette.accent, on_band),\n"
             "                close,\n"
             "            )\n"
-            "        status = \"\"\n",
+            "        # The status is a right-hand column: it is drawn at the end of the\n",
             "            current = self._paint(\n"
             '                self.visuals.marker("arrow"),\n'
             "                self._row_colour(self.palette.accent, on_band),\n"
             "                close,\n"
             "            )\n"
-            "        status = \"\"\n",
+            "        # The status is a right-hand column: it is drawn at the end of the\n",
         )],
         "test_layers.py",
         "the current row's marker",
@@ -2334,6 +2334,43 @@ def check_navigatr_status_separator_guard_is_real():
         )],
         "test_layers.py",
         "the separator of a status with no glyph",
+    )
+
+
+def check_navigatr_description_column_guard_is_real():
+    """Put the description back after the name, where it was ragged.
+
+    The counts followed the name, so their ends differed from row to row.
+    Right-aligned against the status column they end in one column.
+    """
+    check_revert(
+        "a description drawn after its name instead of in the column fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "                (desc, 0, False, self._row_colour(self.palette.hint, on_band), True)\n",
+            "                (desc, 0, False, self._row_colour(self.palette.hint, on_band), False)\n",
+        )],
+        "test_layers.py",
+        "the description of the places tree after its name",
+    )
+
+
+def check_navigatr_status_blank_guard_is_real():
+    """Let a row with no status drop its share of the status column.
+
+    The column is kept on every row of the tree. A row without a status is
+    blanks there, and without them its description ends a column or three
+    to the right of the others.
+    """
+    check_revert(
+        "a row with no status that gives up the status column fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            '            status += " " * (slot - table.visible_width(status))\n',
+            '            status += ""\n',
+        )],
+        "test_layers.py",
+        "the blanks that keep a status-less row in the column",
     )
 
 
@@ -3268,6 +3305,8 @@ def main():
     check_agents_flat_drawing_guard_is_real()
     check_navigatr_pane_once_guard_is_real()
     check_navigatr_status_separator_guard_is_real()
+    check_navigatr_description_column_guard_is_real()
+    check_navigatr_status_blank_guard_is_real()
     check_overlay_context_refresh_guard_is_real()
     check_overlay_leaves_context_guard_is_real()
     check_status_colour_guard_is_real()

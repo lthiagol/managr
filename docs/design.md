@@ -141,7 +141,9 @@ goes back to the root layer and the overlay stays open. There are two because
 - **`overlay._fit_row`** decides what fits. A row is a list of *parts*, each
   with a priority (what is given up first), a place (before the label, after
   it, or at the right-hand end) and a colour.
-- **`overlay._navigatr_line`** composes a row of the places tree.
+- **`overlay._navigatr_line`** composes a row of the places tree: the
+  description is a right-hand part, drawn against the status column
+  (`overlay._status_slot`, the width of `  <glyph>` for the whole tree).
 - **`overlay._agent_line`** composes a row of the agents list: the status
   word in a column, the location at the right.
 - **`table.visible_width`** is the only way to measure anything. A CJK title
@@ -179,6 +181,17 @@ goes back to the root layer and the overlay stays open. There are two because
 - **The status is a column.** In the tree it is at the right-hand end of the
   row; in the agents list it is a column after the number. Every status in a
   list is then in the same place and the colours form a band the eye scans.
+- **The tree's description is a column too.** It is right-aligned against the
+  status column, so the counts of a space or a tab and the agent of a pane end
+  in one screen column, whatever the length of the name. The column is kept on
+  every row once any row of the tree has a glyph: a row with no status, or one
+  with no glyph, is blanks there. It is the whole tree that sets its width, so
+  a filter does not move it. The gap after the name is never less than two
+  columns; a description that would leave less is dropped whole. A row too
+  narrow for its status gives the column up, and its description moves to the
+  row's right-hand edge: the status goes first, as in the rule above.
+- **The agents list has no description column.** Its description follows its
+  name, as it always did, and its layout is not the tree's.
 - **Session data is not the user's own file.** Terminal titles are socket
   data and can hold escape sequences. They are stripped from every channel
   they reach the terminal by (the label, the description, the path in the
