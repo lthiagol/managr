@@ -637,12 +637,11 @@ def summary(rows, kind=PLACES):
     return "%d spaces · %d panes" % (spaces, panes)
 
 
-def fetch(client, kind=PLACES):
-    """The navigatr, with the live session in it. It never raises.
+def _read_lists(client):
+    """The four lists of the session, or (None, the error) when one call fails.
 
-    A list call can fail: the socket can be gone, or the server busy. The
-    navigatr says so and stays usable -- the overlay has to keep working,
-    because the user still has to be able to press Escape.
+    It never raises. A list call can fail: the socket can be gone, or the
+    server busy, and the caller decides what to say about it.
     """
     lists = []
     for call in (
@@ -658,14 +657,98 @@ def fetch(client, kind=PLACES):
             "cannot read the session",
         )
         if error:
-            return Navigatr([], error=error, kind=kind)
+            return None, error
         lists.append(listing(result, call.result_key))
+    return lists, ""
+
+
+def fetch(client, kind=PLACES):
+    """The navigatr, with the live session in it. It never raises.
+
+    A list call can fail: the socket can be gone, or the server busy. The
+    navigatr says so and stays usable -- the overlay has to keep working,
+    because the user still has to be able to press Escape.
+    """
+    lists, error = _read_lists(client)
+    if error:
+        return Navigatr([], error=error, kind=kind)
     workspaces, tabs, panes, agents = lists
     if kind == AGENTS:
         rows = build_agents(workspaces, tabs, panes, agents)
         return Navigatr(rows, kind=AGENTS, summary=summary(rows, AGENTS))
     rows = build(workspaces, tabs, panes, agents)
     return Navigatr(rows, kind=PLACES, summary=summary(rows, PLACES))
+
+
+@dataclass
+class Overview:
+    """What the root says about the session, read each time the root is shown.
+
+    `place` is the names of the space, the tab and the pane that has the
+    focus, or () when that pane is not in the session. `attention` is one
+    (category, count) for each category that has an agent in it, in attention
+    order. `places` and `agents` are the summaries the two go-to rows carry.
+    All of it is empty when the session cannot be read.
+    """
+
+    place: tuple = ()
+    attention: tuple = ()
+    places: str = ""
+    agents: str = ""
+
+
+def overview(client, pane_id=""):
+    """What the root says about the session. It never raises.
+
+    The root reads the same four lists the navigatrs do. The counts are taken
+    from those lists the way the navigatrs take theirs -- the places from the
+    tree that `build` makes, the agents from the list itself -- so the root
+    and the navigatr it opens agree.
+    """
+    lists, error = _read_lists(client)
+    if error:
+        return Overview()
+    workspaces, tabs, panes, agents = lists
+
+    tree = build(workspaces, tabs, panes, agents)
+    spaces = sum(1 for row in tree if row.kind == WORKSPACE)
+    tab_count = sum(1 for row in tree if row.kind == TAB)
+    pane_count = sum(1 for row in tree if row.kind == PANE)
+
+    counts = {}
+    for agent in agents:
+        category = status_category(str(agent.get("agent_status") or ""))
+        counts[category] = counts.get(category, 0) + 1
+    attention = tuple(
+        (category, counts[category])
+        for category in ATTENTION_ORDER
+        if counts.get(category)
+    )
+
+    place = ()
+    if pane_id:
+        space_names = dict(
+            (_id(space, "workspace_id"), _label(space, "workspace_id"))
+            for space in workspaces
+        )
+        tab_names = dict((_id(tab, "tab_id"), _label(tab, "tab_id")) for tab in tabs)
+        for pane in panes:
+            if _id(pane, "pane_id") == pane_id:
+                place = (
+                    space_names.get(_id(pane, "workspace_id"), "?"),
+                    tab_names.get(_id(pane, "tab_id"), "?"),
+                    _pane_label(pane),
+                )
+                break
+
+    return Overview(
+        place=place,
+        attention=attention,
+        places=_counts((spaces, "space"), (tab_count, "tab"), (pane_count, "pane")),
+        agents=" · ".join(
+            "%d %s" % (count, category) for category, count in attention
+        ),
+    )
 
 
 def jump(client, row):

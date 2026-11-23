@@ -3375,6 +3375,16 @@ def main():
     check_reference_slash_guard_is_real()
     check_reference_hint_guard_is_real()
     check_places_title_guard_is_real()
+    check_root_context_render_guard_is_real()
+    check_root_context_failure_guard_is_real()
+    check_root_context_ladder_guard_is_real()
+    check_root_context_focus_guard_is_real()
+    check_root_context_open_guard_is_real()
+    check_root_context_escape_guard_is_real()
+    check_root_context_action_guard_is_real()
+    check_root_context_drop_guard_is_real()
+    check_root_context_baseline_guard_is_real()
+    check_root_context_unknown_place_guard_is_real()
 
     # The summary is after the last guard, so it counts them all, and the
     # exit status is the one `make verify-claims` reports.
@@ -3829,6 +3839,219 @@ def check_dead_code_guard_is_real():
         )],
         "test_shared.py",
         "the dead socket ping",
+    )
+
+
+def check_root_context_render_guard_is_real():
+    """Read the session on every render.
+
+    A render happens on every keystroke. The root's read is made when the root
+    is shown, so a render that makes the four list calls again would put a
+    socket round trip into every keystroke.
+    """
+    check_revert(
+        "a render that reads the session fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "    def render(self):\n"
+            "        rows, inner, frame = self._layout()\n",
+            "    def render(self):\n"
+            "        self._read_root()\n"
+            "        rows, inner, frame = self._layout()\n",
+        )],
+        "test_layers.py",
+        "the read of the session on every render",
+    )
+
+
+def check_root_context_failure_guard_is_real():
+    """Put the error of a failed read on the root.
+
+    A session that cannot be read leaves the root as it was: no context line,
+    and the go-to rows with no summary. An error message on the root would be
+    text the user cannot act on, in the place where the root is read.
+    """
+    check_revert(
+        "a root whose read failed and names the error fails the root context tests",
+        [(
+            "src/managr/navigatr.py",
+            "    if error:\n"
+            "        return Overview()\n",
+            "    if error:\n"
+            "        return Overview(places=error)\n",
+        )],
+        "test_layers.py",
+        "the error of a failed read shown on the root",
+    )
+
+
+def check_root_context_ladder_guard_is_real():
+    """Never give up the pane and the tab of the context line.
+
+    As the row narrows the place is given up whole, from the right: the pane,
+    then the tab. A row that keeps the whole place when it no longer fits is
+    cut mid-name by the frame.
+    """
+    check_revert(
+        "a context line that keeps the pane and the tab fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            '            options += [(kept, "none") for kept in range(len(place) - 1, 0, -1)]\n',
+            '            options += [(len(place), "none")]\n',
+        )],
+        "test_layers.py",
+        "the narrow ladder of the context line",
+    )
+
+
+def check_root_context_focus_guard_is_real():
+    """The place is the pane that has the focus at each read, not the opened-on one.
+
+    The overlay's context follows the focus after every action, so a root that
+    kept the pane it was opened in would name a pane the user has left, and
+    the line would be stale on every return to the root.
+    """
+    check_revert(
+        "a root that names the pane the overlay was opened on fails the root context tests",
+        [
+            (
+                "src/managr/overlay.py",
+                "        self.overview = navigatr_mod.overview(self.context.client, self.context.pane_id)\n",
+                "        self.overview = navigatr_mod.overview(self.context.client, self._opened_on)\n",
+            ),
+            (
+                "src/managr/overlay.py",
+                "        self.overview = navigatr_mod.Overview()\n",
+                "        self.overview = navigatr_mod.Overview()\n"
+                "        self._opened_on = context.pane_id\n",
+            ),
+        ],
+        "test_layers.py",
+        "the place read from the pane the overlay was opened on",
+    )
+
+
+def check_root_context_open_guard_is_real():
+    """Read the root before the first frame, not only after a key.
+
+    `run()` is the one place the root is read when the overlay opens. The unit
+    tests read it by hand, so only the run on a pty shows a root with no line.
+    """
+    check_revert(
+        "a first frame drawn without the root read fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "            tty.setraw(fd)\n            self._read_root()\n",
+            "            tty.setraw(fd)\n",
+        )],
+        "test_layers.py",
+        "the read of the root when the overlay opens",
+    )
+
+
+def check_root_context_escape_guard_is_real():
+    """Read the session again when `esc` returns to the root from a layer.
+
+    The root is shown again, so what it says is read again. Without the read
+    the root keeps the session it had when the overlay opened.
+    """
+    check_revert(
+        "an esc back to the root that does not read the session fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "        self._reset_view()\n"
+            "        if self.layer_id == \"root\":\n"
+            "            self._read_root()\n",
+            "        self._reset_view()\n",
+        )],
+        "test_layers.py",
+        "the read of the session on an esc back to the root",
+    )
+
+
+def check_root_context_action_guard_is_real():
+    """Read the session again after a root action that keeps the overlay open.
+
+    A missing program is a message, and the overlay stays on the root with the
+    session it had. The root is shown again, so it is read again.
+    """
+    check_revert(
+        "a kept-open root action that does not read the session fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "        if self.layer_id == \"root\":\n"
+            "            # The action left the overlay open on the root, so the root is\n"
+            "            # shown again and its read is taken again.\n"
+            "            self._read_root()\n",
+            "",
+        )],
+        "test_layers.py",
+        "the read of the session after a root action that keeps the overlay open",
+    )
+
+
+def check_root_context_baseline_guard_is_real():
+    """A root read checks the workspace and the tab before it moves the baseline.
+
+    The read is the next check after an action that raised, or a jump that
+    errored, after the server moved the workspace. Without the comparison in the
+    read, that move becomes the baseline, and the overlay stays open on the old
+    workspace's keyboard.
+    """
+    check_revert(
+        "a root read that takes a moved workspace as its baseline fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "        elif self._left_the_context():\n"
+            "            self.running = False\n"
+            "            self.overview = navigatr_mod.Overview()\n"
+            "            return\n",
+            "        else:\n"
+            "            self.context.refresh()\n",
+        )],
+        "test_layers.py",
+        "the workspace and tab check of the root read",
+    )
+
+
+def check_root_context_unknown_place_guard_is_real():
+    """A root read adopts a workspace or tab the open could not name.
+
+    With no baseline there is nothing to compare, so the read takes the place
+    that has the focus. Without that branch the comparison runs against None,
+    and the first root read closes an overlay that opened fine.
+    """
+    check_revert(
+        "a root read that compares against an unknown place closes the overlay on open",
+        [(
+            "src/managr/overlay.py",
+            "        if self.context.workspace_id is None or self.context.tab_id is None:\n"
+            "            self.context.refresh()\n"
+            "        elif self._left_the_context():\n",
+            "        if self._left_the_context():\n",
+        )],
+        "test_layers.py",
+        "the adoption of an unknown workspace or tab by the root read",
+    )
+
+
+def check_root_context_drop_guard_is_real():
+    """Drop the whole context line when even the workspace alone does not fit.
+
+    The frame would cut a line that is too wide, so the line is left out with
+    the blank line under it, rather than shown cut.
+    """
+    check_revert(
+        "a context line cut by the frame when even the workspace does not fit fails the root context tests",
+        [(
+            "src/managr/overlay.py",
+            "        if fit is None:\n"
+            "            return \"\"\n",
+            "        if fit is None:\n"
+            "            fit = rungs[-1]\n",
+        )],
+        "test_layers.py",
+        "the drop of the context line when the workspace does not fit",
     )
 
 

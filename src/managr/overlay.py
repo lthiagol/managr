@@ -599,6 +599,10 @@ class Overlay:
         self._rearranging = False
         self._carried = None
         self._split = navigatr_mod.SPLIT_DIRECTIONS[0]
+        # What the root says about the session: the place of the pane that has
+        # the focus and the agents' attention. It is read when the root is
+        # shown (see `_read_root`), and a render only draws what was read.
+        self.overview = navigatr_mod.Overview()
         # The custom layer: the user's own commands and the plugins'
         # actions. The rows are fetched when the layer is opened and kept
         # until it is opened again, so a render never costs a round trip.
@@ -964,10 +968,25 @@ class Overlay:
             parts.append(_pad_cell(icon, icon_w))
         parts.append(_pad_cell(truncate(desc, desc_w), desc_w))
         line = ROW_INDENT + (" " * table.GAP).join(parts)
-        hint = _fit_hint(self._plain_text(item.hint), hint_room)
+        # A go-to row has no hint of its own: the column says what the
+        # navigatr holds, so the row carries the summary the navigatr shows.
+        text = self._go_to_summary(item) if item.is_mode else item.hint
+        hint = _fit_hint(self._plain_text(text), hint_room)
         if hint:
             line += " " * table.GAP + "%s%s%s" % (self.palette.hint, hint, self.palette.reset)
         return truncate(line.rstrip(), inner)
+
+    def _go_to_summary(self, item):
+        """What a go-to row says about the session, from the last read of the root.
+
+        The places row says what the tree holds, the agents row what the agents
+        are doing: the same counts the navigatr shows when it is opened.
+        """
+        if item.action == tree_mod.NAVIGATR_ACTION:
+            return self.overview.places
+        if item.action == tree_mod.AGENTS_ACTION:
+            return self.overview.agents
+        return ""
 
     def _splits_are_shifted(self, inner):
         """True when the tools heading can say the splits, for all of them.
@@ -1971,19 +1990,144 @@ class Overlay:
     def _layer_chrome(self, layer, inner, items):
         """The lines around the rows of a layer, the custom layer's included.
 
-        The hint, the filter and the messages, and then, for the custom
-        layer, what it has to say for itself: that there is nothing to run,
-        that the plugins' actions could not be read, or that some of them
-        were left out. Those lines are rows on the screen like any other,
-        so they have to be in the count that decides how many rows fit --
-        otherwise the window is k rows too large and the last k rows can
-        never be scrolled into view.
+        On the root, the context line comes first. Then the hint, the filter
+        and the messages, and then, for the custom layer, what it has to say
+        for itself: that there is nothing to run, that the plugins' actions
+        could not be read, or that some of them were left out. Those lines
+        are rows on the screen like any other, so they have to be in the count
+        that decides how many rows fit -- otherwise the window is k rows too
+        large and the last k rows can never be scrolled into view.
         """
         hint = layer.hint if layer is not None else ""
         lines = self._chrome_lines(hint, inner, items)
+        if layer is self.tree.root:
+            # The root's first row says where the overlay is. It is chrome,
+            # not a row of the list, so it stays on the screen when the list
+            # scrolls.
+            lines[0:0] = self._context_lines(inner)
         if self.layer_id == custom_mod.LAYER_ID:
             lines.extend(self._custom_lines(inner, items))
         return lines
+
+    def _read_root(self):
+        """Read the session for the root: where the focus is, and the agents.
+
+        A read is the focus and the four list calls, made once each time the
+        root is shown: when the overlay opens, and on every return to it. The
+        focus is re-read the way the overlay re-reads it after an action
+        (`Context.refresh`), so the place is the pane that has the focus at
+        this read. The read is also the check an action makes: a workspace or
+        tab that moved since the last check closes the overlay, and then the
+        root draws no context line. The check has to come before the
+        refresh moves the baseline, or a move nothing else checked (an
+        executor that raised after it moved the workspace, a jump that
+        errored after the server applied it) would become the baseline and
+        stay open on the old workspace's keyboard.
+
+        A workspace or tab the open could not name (None) has nothing to be
+        compared with, so the read adopts the place that has the focus and
+        does not close: a pane read that failed at open would otherwise close
+        the overlay on its first root read.
+
+        It is not made by a render, which happens on every keystroke -- a
+        socket round trip per keystroke would make the overlay feel like it
+        is lagging.
+        """
+        if self.context.workspace_id is None or self.context.tab_id is None:
+            self.context.refresh()
+        elif self._left_the_context():
+            self.running = False
+            self.overview = navigatr_mod.Overview()
+            return
+        self.overview = navigatr_mod.overview(self.context.client, self.context.pane_id)
+
+    def _context_lines(self, inner):
+        """The root's first row and the blank line under it, or nothing.
+
+        Nothing when the session could not be read, or there is no place and
+        no agent to say: the root then starts with its first section, as it
+        does without a session.
+        """
+        line = self._context_line(inner)
+        return [line, ""] if line else []
+
+    def _context_line(self, inner):
+        """`workspace › tab › pane` on the left, the agents' attention on the right.
+
+        When the row is too narrow, parts are given up whole, right to left:
+        the counts' words first (the glyph and the number stay), then the
+        counts, then the pane, then the tab. A name is never cut to make a
+        part fit. When even the workspace alone does not fit, there is no
+        line: the frame would cut it, so it is left out, blank line and all.
+        """
+        place = [self._plain_text(name) for name in self.overview.place]
+        attention = self.overview.attention
+        if not place and not attention:
+            return ""
+        # The rungs, widest first: how many names of the place are kept, and
+        # how the counts are drawn ("full", "short" or "none").
+        if place:
+            options = [(len(place), "full"), (len(place), "short"), (len(place), "none")]
+            options += [(kept, "none") for kept in range(len(place) - 1, 0, -1)]
+        else:
+            options = [(0, "full"), (0, "short")]
+        # Each rung as the two halves it would draw: the place and the counts.
+        rungs = []
+        for kept, mode in options:
+            counts = "" if mode == "none" else self._attention_text(attention, mode == "full")
+            rungs.append((self._context_place(place[:kept]), counts))
+
+        def width(pair):
+            parts = [part for part in pair if part]
+            return sum(table.visible_width(part) for part in parts) + table.GAP * (
+                len(parts) - 1
+            )
+
+        # The counts end ROW_INDENT short of the edge, as the indent starts it
+        # in from the other edge: a count against the border reads as cut off.
+        # A name alone ends the row, so only the leading indent is owed to it.
+        indent = table.visible_width(ROW_INDENT)
+        room = inner - 2 * indent
+
+        def fits(pair):
+            if not pair[1]:
+                return indent + table.visible_width(pair[0]) <= inner
+            return width(pair) <= room
+
+        fit = next((pair for pair in rungs if fits(pair)), None)
+        if fit is None:
+            return ""
+        left, right = fit
+        if not right:
+            return ROW_INDENT + left
+        pad = room - table.visible_width(left) - table.visible_width(right)
+        # With no place there is nothing to separate the counts from.
+        spaces = " " * (max(1, pad) if left else pad)
+        return ROW_INDENT + left + spaces + right + ROW_INDENT
+
+    def _context_place(self, names):
+        """The names of a place, joined with an arrow, in the row's colours."""
+        arrow = self._paint(" › ", self.palette.hint)
+        return arrow.join(self._paint(name, self.palette.bold) for name in names)
+
+    def _attention_text(self, attention, words):
+        """Each category's glyph, count and, when `words`, its word.
+
+        The glyph and the colour are the status ones, so the counts read the
+        way the agents list reads its rows. A category with no glyph keeps its
+        word, or its count would say nothing. Attention order, two spaces apart.
+        """
+        cells = []
+        for category, count in attention:
+            glyph = self.visuals.status_icon(category)
+            keep_word = words or not glyph
+            text = " ".join(
+                part
+                for part in (glyph, str(count), category if keep_word else "")
+                if part
+            )
+            cells.append(self._paint(text, self.visuals.status_colour(category)))
+        return "  ".join(cells)
 
     def _chrome_lines(self, hint, inner, items):
         """The chrome of a list of rows, whatever the list is.
@@ -2880,6 +3024,7 @@ class Overlay:
         self.stack = []
         self._stop_rearranging()
         self._reset_view()
+        self._read_root()
 
     def _handle_navigatr(self, key):
         """The keys the navigatr owns.
@@ -3264,6 +3409,11 @@ class Overlay:
         # first move and the user cannot move twice.
         if outcome.close or not (outcome.keep_open or item.keep):
             self.running = False
+            return
+        if self.layer_id == "root":
+            # The action left the overlay open on the root, so the root is
+            # shown again and its read is taken again.
+            self._read_root()
 
     def _left_the_context(self):
         """True when the action moved the workspace or the tab.
@@ -3353,6 +3503,8 @@ class Overlay:
             self.running = False
             return
         self._reset_view()
+        if self.layer_id == "root":
+            self._read_root()
 
     def _reset_view(self):
         """A new layer starts at the top, with no filter.
@@ -3378,6 +3530,7 @@ class Overlay:
         reader = KeyReader(fd)
         try:
             tty.setraw(fd)
+            self._read_root()
             self.render()
             while self.running:
                 try:

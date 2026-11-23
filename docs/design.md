@@ -5,7 +5,8 @@ are in [lessons.md](lessons.md), the open questions in
 [roadmap.md](roadmap.md), the contributor rules in [AGENTS.md](../AGENTS.md).
 
 Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
-[scroll and filter](#scroll-and-filter) · [the navigatrs](#the-navigatrs) ·
+[scroll and filter](#scroll-and-filter) ·
+[the root's context line](#the-roots-context-line) · [the navigatrs](#the-navigatrs) ·
 [folds](#folds) · [rearranging](#rearranging) ·
 [the custom layer](#the-custom-layer) · [the action map](#the-action-map) ·
 [the look and the palette](#the-look-and-the-palette) ·
@@ -42,7 +43,10 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
   session singleton that holds the keyboard *wherever it was opened*: an
   overlay left on the old workspace strands the keyboard there and the plugin
   cannot be opened again. Moving focus between panes does not close it (that
-  is what the navigation layer is for), and neither does a failed action.
+  is what the navigation layer is for), and neither does a failed action. The
+  root's read is the same check, so a move that no action checked (an action
+  that raised after it moved the workspace, a jump that errored after the
+  server applied it) closes the overlay when the root is shown again.
 - **The navigatrs are drawn in our own overlay, never in another plugin's
   popup.** A second popup fails with `ui_busy`. We borrow herdr-navigator's
   vocabulary (tree markers, agent status glyphs, in `icons.toml`), not its
@@ -103,6 +107,49 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
 - **The bottom border shows the position** (`12/44`) while the list is longer
   than the window, and nothing when everything fits or while a value is
   being typed (no list is on screen then).
+
+## The root's context line
+
+- **The root's first row says where the focus is.** `workspace › tab › pane`
+  of the pane that has the focus when the root is read, so a user who opened
+  the overlay in a pane they did not look at can see which one the root is
+  about. It is the first row, above the sections, with a blank line under it.
+- **The same row says what the agents are doing**, at its right-hand end: one
+  glyph, count and word for each category that has an agent, in attention
+  order (blocked, working, done, idle, unknown), only the non-zero ones. No
+  agents means no counts at all, not a "0".
+- **The row gives up parts whole, from the right, as it narrows**: the counts'
+  words first (the glyph and the number stay), then the counts, then the pane,
+  then the tab. A name is never cut to make a part fit. The counts stay
+  right-aligned against the frame, one indent short of it. When even the
+  workspace name alone does not fit the frame, the whole line goes, with the
+  blank line under it: the root starts with its first section, as it does
+  without a session. The frame never cuts the line.
+- **The go-to rows carry their summaries**, in the column a hint would take:
+  `places` says how many spaces, tabs and panes the tree holds (a zero is said),
+  and `agents` the attention counts. They are the navigatrs' own numbers, so a
+  row says what the navigatr shows when it is opened.
+- **It is read once each time the root is shown**: when the overlay opens, and
+  on every return to the root (`esc` out of a navigatr or a layer, or an action
+  that leaves the overlay on the root). A render never reads it, for the reason
+  the navigatrs give: a render is every keystroke. A read takes the focus (the
+  `pane.current` call the overlay makes after an action) and the four list
+  calls the navigatrs make; it does not add a socket method. The read is also
+  the check an action makes: a workspace or tab that moved since the last check
+  closes the overlay, and the root draws no line. A workspace or tab the open
+  could not name is adopted by the first read instead, since there is nothing
+  to compare it with.
+- **The place is the focus at the last read.** The root is not re-read while it
+  is open, so a focus move shows when the root is next shown. A move made in a
+  navigation layer shows when `esc` returns to the root, because that read
+  takes the focus again.
+- **A session that cannot be read leaves the root as it was.** No context line,
+  and go-to rows with no summary. No error text on the root: the root still
+  works, and the navigatrs say what went wrong when they are opened.
+- **The filter does not match the context line.** It is not a row, so it is
+  not in the list the filter narrows, and it stays while the filter is typed.
+- **Session data is not the user's own file**, so its labels are stripped of
+  escape sequences the way the navigatrs strip theirs.
 
 ## The navigatrs
 

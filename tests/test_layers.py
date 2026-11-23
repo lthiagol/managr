@@ -8,6 +8,7 @@ Run: python3 tests/test_layers.py
 """
 
 import contextlib
+import copy
 import io
 import json
 import os
@@ -39,6 +40,7 @@ from support import (  # noqa: E402
     make_overlay,
     render_raw,
     screen_of,
+    visible,
 )
 
 # The colour runs: the escape sequences that open and close a style.
@@ -802,8 +804,15 @@ class TestTuiRun(unittest.TestCase):
         os.waitpid(pid, 0)
 
     def _socket_calls(self, client):
-        """What was asked of Herdr, without the overlay re-reading the focus."""
-        return [call for call in client.calls if call[0] != "pane.current"]
+        """What was asked of Herdr, without the overlay re-reading its context.
+
+        The overlay re-reads the focus after every action, and the root re-reads
+        the session when an action leaves the overlay on it. Those calls are the
+        overlay's own, not the action's, so the tests of an action do not count
+        them.
+        """
+        reads = ("pane.current", "workspace.list", "tab.list", "pane.list", "agent.list")
+        return [call for call in client.calls if call[0] not in reads]
 
     def _read(self, suffix):
         with open("%s.%s" % (self.out, suffix), encoding="utf-8") as handle:
@@ -939,6 +948,18 @@ class TestTuiRun(unittest.TestCase):
             self.assertEqual(overlay.message_kind, "err")
             self.assertTrue(overlay.running)
             self.assertIsNone(overlay._handover)
+
+    def test_a_kept_open_root_action_reads_the_session_again(self):
+        # The overlay stays on the root after a missing program, so the root is
+        # shown again and read again. Only the four lists are counted: the
+        # action's own calls are not the root's read.
+        overlay, client = self._overlay()
+        overlay._read_root()
+        self.assertEqual(len(_list_reads(client)), 4)
+        with mock.patch.dict(os.environ, {"PATH": self.empty}):
+            overlay.handle(overlay_mod.Key("char", "l"))
+        self.assertTrue(overlay.running)
+        self.assertEqual(len(_list_reads(client)), 8)
 
     def test_a_pane_without_a_directory_says_so(self):
         for cwd, key in (("", "l"), (os.path.join(self.dir, "gone"), "b")):
@@ -1655,8 +1676,13 @@ class TestOverlayScrolling(unittest.TestCase):
         return tree_mod.Tree(layers={"long": layer}, root=root)
 
     def _overlay(self, rows=12, columns=80, count=40):
+        # A client, because the root is read when the overlay returns to it.
         return make_overlay(
-            self._tree(count), rows=rows, columns=columns, layer_id="long"
+            self._tree(count),
+            FakeSession({}),
+            rows=rows,
+            columns=columns,
+            layer_id="long",
         )
 
     def _screen(self, overlay):
@@ -5088,7 +5114,9 @@ class TestNavigatrKeys(NavigatrTestCase):
         self._open(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self._open(overlay)
-        self.assertEqual(len(client.calls), 8)
+        # Open, then esc back to the root (which reads the focus and the four
+        # lists), then open again: 4 + 5 + 4.
+        self.assertEqual(len(client.calls), 13)
 
     def test_a_failing_list_call_shows_a_message_and_does_not_crash(self):
         from managr.client import HerdrUnavailable
@@ -5953,7 +5981,9 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
         self._open_agents(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self._open_agents(overlay)
-        self.assertEqual(len(client.calls), 8)
+        # Open, then esc back to the root (which reads the focus and the four
+        # lists), then open again: 4 + 5 + 4.
+        self.assertEqual(len(client.calls), 13)
 
     def test_a_failing_list_call_says_so_and_does_not_crash(self):
         from managr.client import HerdrUnavailable
@@ -6305,6 +6335,138 @@ class TestTheOverlayContext(unittest.TestCase):
         self._focus_right(overlay)
         self.assertTrue(overlay.running, "the overlay closed on a pane move")
         self.assertEqual(overlay.context.pane_id, "w1:p2")
+
+    def test_an_unknown_place_at_open_is_adopted_by_the_first_root_read(self):
+        # The open did not name the workspace or the tab: the plugin context
+        # gave only the pane, or nothing, and the pane read at open failed. The
+        # first root read has nothing to compare with, so it takes the place
+        # that has the focus and the overlay stays open. A real move after
+        # that still closes it.
+        for opened in ((None, None, "w1:p1"), (None, None, None)):
+            with self.subTest(opened=opened):
+                client = FakeCurrent(
+                    {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1"}
+                )
+                tree = tree_mod.build(keymap=fake_keymap(), labels={})
+                overlay = make_overlay(
+                    tree,
+                    client,
+                    rows=24,
+                    columns=80,
+                    workspace_id=opened[0],
+                    tab_id=opened[1],
+                    pane_id=opened[2],
+                )
+                overlay._read_root()
+                self.assertTrue(overlay.running, "the first root read closed the overlay on open")
+                self.assertEqual(
+                    (overlay.context.workspace_id, overlay.context.tab_id, overlay.context.pane_id),
+                    ("w1", "w1:t1", "w1:p1"),
+                )
+
+                client.current = {"pane_id": "w2:p1", "tab_id": "w2:t1", "workspace_id": "w2"}
+                overlay._read_root()
+                self.assertFalse(overlay.running, "a workspace move after the open did not close the overlay")
+
+    def test_a_workspace_moved_by_an_action_that_then_raised_closes_on_the_way_back(self):
+        # switch_workspace moves the focus and then its call fails, so the
+        # action's own check never runs. The root read is the next check, and
+        # it has to find the move: the overlay closes rather than staying on
+        # the old workspace's keyboard.
+        from managr.client import HerdrError
+
+        class MovesThenRaises(FakeCurrent):
+            def call(self, method, params=None):
+                if method == "workspace.focus":
+                    self.calls.append((method, params))
+                    self.current = {"pane_id": "w2:p1", "tab_id": "w2:t1", "workspace_id": "w2"}
+                    raise HerdrError("timeout", "no answer")
+                return super().call(method, params)
+
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        client = MovesThenRaises()
+        overlay = make_overlay(
+            tree, client, rows=24, columns=80,
+            workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1",
+        )
+        overlay._read_root()
+        overlay.handle(overlay_mod.Key("char", "w"))
+        overlay.handle(overlay_mod.Key("char", "2"))
+        self.assertIn(("workspace.focus", {"workspace_id": "w2"}), client.calls)
+        self.assertEqual(overlay.message_kind, "err")
+        self.assertTrue(overlay.running, "the failed action closed the overlay")
+
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertEqual(overlay.layer_id, "root")
+        self.assertFalse(overlay.running, "the root read took the moved workspace as its baseline")
+        self.assertFalse(self._context_drawn(overlay))
+
+    def test_a_navigatr_jump_that_errored_after_it_applied_closes_on_the_way_back(self):
+        # The jump's call moved the workspace and then errored, so the jump
+        # reports a failure and the navigatr stays open with no check made.
+        # Going back to the root reads the context, and that read is the check.
+        from managr.client import HerdrError
+
+        class JumpsThenErrors(FakeCurrent):
+            def call(self, method, params=None):
+                if method == "workspace.focus":
+                    self.calls.append((method, params))
+                    self.current = {"pane_id": "w2:p1", "tab_id": "w2:t1", "workspace_id": "w2"}
+                    raise HerdrError("timeout", "no answer")
+                return super().call(method, params)
+
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        client = JumpsThenErrors()
+        overlay = make_overlay(
+            tree, client, rows=24, columns=80,
+            workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1",
+        )
+        overlay._read_root()
+        overlay.handle(overlay_mod.Key("char", "j"))
+        # The current space is open, so the cursor walks past its tabs and
+        # panes to the other space.
+        for _ in range(4):
+            if overlay.navigatr.rows[overlay.navigatr.cursor].label == "ops":
+                break
+            overlay.handle(overlay_mod.Key("down"))
+        overlay.handle(overlay_mod.Key("enter"))
+        self.assertIn(("workspace.focus", {"workspace_id": "w2"}), client.calls)
+        self.assertTrue(overlay.running, "the failed jump closed the overlay")
+        self.assertIsNotNone(overlay.navigatr, "the failed jump left the navigatr")
+
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertIsNone(overlay.navigatr)
+        self.assertEqual(overlay.layer_id, "root")
+        self.assertFalse(overlay.running, "the root read took the moved workspace as its baseline")
+
+    def test_a_pane_move_then_esc_to_the_root_keeps_the_overlay_open(self):
+        # A focus move between panes of the same tab is not a move of the
+        # context: the root read that follows the esc must not close.
+        class PaneMoves(FakeCurrent):
+            def call(self, method, params=None):
+                if method == "pane.focus_direction":
+                    self.current = {"pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1"}
+                return super().call(method, params)
+
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        client = PaneMoves()
+        overlay = make_overlay(
+            tree, client, rows=24, columns=80,
+            workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1",
+        )
+        overlay._read_root()
+        self._focus_right_with(overlay)
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertEqual(overlay.layer_id, "root")
+        self.assertTrue(overlay.running, "a pane move closed the overlay on the way back")
+
+    def _context_drawn(self, overlay):
+        """Whether the frame shows a `workspace › tab › pane` place."""
+        return "›" in screen_of(overlay)
+
+    def _focus_right_with(self, overlay):
+        overlay.handle(overlay_mod.Key("char", "n"))
+        overlay.handle(overlay_mod.Key("char", "l"))
 
 
 # -- the custom layer -------------------------------------------------------
@@ -7399,6 +7561,344 @@ class TestTheRootSections(unittest.TestCase):
         self.assertIn("your own commands", screen)
         self.assertNotIn("navigation", screen)
 
+
+
+def _session(workspaces=None, tabs=None, panes=None, agents=None):
+    """SESSION, with the lists given here replaced by the ones given."""
+    session = copy.deepcopy(SESSION)
+    for method, key, value in (
+        ("workspace.list", "workspaces", workspaces),
+        ("tab.list", "tabs", tabs),
+        ("pane.list", "panes", panes),
+        ("agent.list", "agents", agents),
+    ):
+        if value is not None:
+            session[method] = {key: value}
+    return session
+
+
+# The four lists the root and the navigatrs read from the session.
+LIST_READS = ("workspace.list", "tab.list", "pane.list", "agent.list")
+
+
+def _list_reads(client):
+    """The list calls the client was asked, in order."""
+    return [method for method, _ in client.calls if method in LIST_READS]
+
+
+def _focused(pane_id, tab_id, workspace_id):
+    """What `pane.current` answers while `pane_id` has the focus."""
+    return {
+        "pane": {"pane_id": pane_id, "tab_id": tab_id, "workspace_id": workspace_id}
+    }
+
+
+def _agents(*statuses):
+    """One agent per status, all in the pane the overlay is opened on."""
+    return [
+        {
+            "agent": "agent-%d" % index,
+            "agent_status": status,
+            "pane_id": "w1:p1",
+            "workspace_id": "w1",
+            "tab_id": "w1:t1",
+        }
+        for index, status in enumerate(statuses)
+    ]
+
+
+class TestTheRootContext(NavigatrTestCase):
+    """The root's first row says where the overlay is and what the agents are
+    doing, and the go-to rows carry what their navigatrs hold.
+
+    The session is read once each time the root is shown. A render draws what
+    that read found and never reads again.
+    """
+
+    def _root(self, session=None, error=None, columns=100, rows=40):
+        overlay, client = self._overlay(session, error, rows=rows, columns=columns)
+        overlay._read_root()
+        return overlay, client
+
+    def _body(self, overlay):
+        """The root's rows, as the frame shows them, one string per row."""
+        return [
+            frame_content(line)
+            for line in self._screen(overlay).split("\r\n")
+            if line.startswith("│")
+        ]
+
+    def _go_to(self, overlay, title):
+        """The go-to row for `title` (places, under j, or agents, under a), or None."""
+        for row in self._body(overlay):
+            match = re.match(r"  [ja]\s.*\b%s\b" % title, row)
+            if match:
+                return row.rstrip()
+        return None
+
+    def test_the_first_row_says_where_the_overlay_is_and_what_the_agents_do(self):
+        overlay, _ = self._root(AGENTS_SESSION)
+        order = ("blocked", "working", "done", "idle", "unknown")
+        counts = "  ".join(
+            "%s 1 %s" % (overlay.visuals.status_icon(category), category)
+            for category in order
+        )
+        body = self._body(overlay)
+        self.assertRegex(
+            body[0].rstrip(),
+            "^  dev › code › w1:p1 +" + re.escape(counts) + "$",
+        )
+        self.assertEqual(body[1].strip(), "")
+        self.assertEqual(body[2].strip(), "layers")
+
+    def test_only_the_categories_with_agents_are_counted_in_attention_order(self):
+        overlay, _ = self._root(_session(agents=_agents("idle", "blocked", "working", "blocked")))
+        row = self._body(overlay)[0].rstrip()
+        counts = "  ".join(
+            [
+                "%s 2 blocked" % overlay.visuals.status_icon("blocked"),
+                "%s 1 working" % overlay.visuals.status_icon("working"),
+                "%s 1 idle" % overlay.visuals.status_icon("idle"),
+            ]
+        )
+        self.assertTrue(row.endswith(counts), row)
+        self.assertNotIn("done", row)
+        self.assertNotIn("unknown", row)
+
+    def test_no_agents_means_no_counts_not_a_zero(self):
+        overlay, _ = self._root(_session(agents=[]))
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  dev › code › OC | dev")
+
+    def test_a_pane_the_session_does_not_list_leaves_the_counts_alone(self):
+        overlay, _ = self._root(_session(panes=[]))
+        row = self._body(overlay)[0].rstrip()
+        self.assertRegex(row, "^ +" + re.escape(overlay.visuals.status_icon("idle")) + " 1 idle$")
+
+    def test_the_go_to_rows_carry_what_their_navigatrs_hold(self):
+        overlay, _ = self._root(AGENTS_SESSION)
+        self.assertRegex(
+            self._go_to(overlay, "places"),
+            r"^  j\s.*\bplaces\s+2 spaces · 2 tabs · 2 panes$",
+        )
+        self.assertRegex(
+            self._go_to(overlay, "agents"),
+            r"^  a\s.*\bagents\s+1 blocked · 1 working · 1 done · 1 idle · 1 unknown$",
+        )
+
+    def test_a_zero_is_said_on_the_places_row(self):
+        overlay, _ = self._root(_session(tabs=[], panes=[], agents=[]))
+        self.assertRegex(
+            self._go_to(overlay, "places"),
+            r"^  j\s.*\bplaces\s+2 spaces · 0 tabs · 0 panes$",
+        )
+        self.assertRegex(self._go_to(overlay, "agents"), r"^  a\s.*\bagents$")
+        self.assertEqual(self._body(overlay)[0].strip(), "layers")
+
+    def test_a_render_does_not_read_the_session_and_showing_the_root_does(self):
+        overlay, client = self._overlay(AGENTS_SESSION, rows=40, columns=100)
+        self._screen(overlay)
+        self._screen(overlay)
+        self.assertEqual(client.calls, [], "a render read the session")
+
+        overlay._read_root()
+        self._screen(overlay)
+        self._screen(overlay)
+        self.assertEqual(
+            [method for method, _ in client.calls],
+            ["pane.current", "workspace.list", "tab.list", "pane.list", "agent.list"],
+        )
+
+        # Going into the navigatr reads its own lists, and coming back to the
+        # root from it reads the root again: it is shown again.
+        overlay.handle(overlay_mod.Key("char", "j"))
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertEqual(len(client.calls), 14)
+        self._screen(overlay)
+        self.assertEqual(len(client.calls), 14, "rendering read the session again")
+
+    def test_a_session_that_cannot_be_read_leaves_the_root_as_it_was(self):
+        from managr.client import HerdrUnavailable
+
+        overlay, _ = self._root(error=HerdrUnavailable("no socket"))
+        screen = self._screen(overlay)
+        self.assertEqual(self._body(overlay)[0].strip(), "layers")
+        self.assertIsNone(re.search(r"\b(no socket|cannot read)", screen))
+        self.assertRegex(self._go_to(overlay, "places"), r"^  j\s.*\bplaces$")
+        self.assertRegex(self._go_to(overlay, "agents"), r"^  a\s.*\bagents$")
+
+        # The root still works: a key opens its layer.
+        overlay.handle(overlay_mod.Key("char", "n"))
+        self.assertEqual(overlay.layer_id, "nav")
+
+    def test_escape_sequences_in_the_session_are_stripped_from_the_context_line(self):
+        session = _session(
+            workspaces=[
+                {"workspace_id": "w1", "label": "dev\x1b]2;pwned\x07", "focused": True},
+                {"workspace_id": "w2", "label": "ops", "focused": False},
+            ],
+            tabs=[
+                {"tab_id": "w1:t1", "label": "co\x1b[2Jde", "workspace_id": "w1"},
+                {"tab_id": "w1:t2", "label": "logs", "workspace_id": "w1"},
+                {"tab_id": "w2:t1", "label": "main", "workspace_id": "w2"},
+            ],
+        )
+        overlay, _ = self._root(session)
+        raw = render_raw(overlay)
+        self.assertNotIn("pwned", raw)
+        self.assertNotIn("\x1b[2Jde", raw)
+        self.assertRegex(
+            self._body(overlay)[0].rstrip(),
+            r"^  dev › code › OC \| dev +● 1 idle$",
+        )
+
+    def test_the_filter_does_not_match_the_context_line(self):
+        overlay, _ = self._root(AGENTS_SESSION)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        for ch in "dev":
+            overlay.handle(overlay_mod.Key("char", ch))
+        overlay.handle(overlay_mod.Key("enter"))
+        self.assertIn("no match for dev", self._screen(overlay))
+
+    def test_the_place_is_given_up_whole_from_the_right_as_the_row_narrows(self):
+        # The place is "dev › code › OC | dev" (21 columns) and the counts are
+        # "● 1 idle" (8) or "● 1" (3). The frame costs three columns and the
+        # row is indented two on each side, so the room is columns - 7.
+        def first(columns):
+            overlay, _ = self._root(SESSION, columns=columns)
+            return self._body(overlay)[0].rstrip()
+
+        # The whole row fits: the counts' words are there.
+        self.assertRegex(first(80), r"^  dev › code › OC \| dev +● 1 idle$")
+        # The words go first, and the glyph and the number stay.
+        self.assertRegex(first(36), r"^  dev › code › OC \| dev +● 1$")
+        # Then the counts go.
+        self.assertEqual(first(30), "  dev › code › OC | dev")
+        # Then the pane, then the tab. Never a name cut in half.
+        self.assertEqual(first(24), "  dev › code")
+        self.assertEqual(first(14), "  dev")
+
+    def test_a_line_that_does_not_fit_even_as_the_workspace_is_left_out(self):
+        # "platform-team" is thirteen columns, and with its leading indent the
+        # row is fifteen: at eighteen columns it fits the frame, at seventeen
+        # the frame would cut it. So the line goes, and the blank line under
+        # it. The root starts with its first section.
+        session = _session(agents=[])
+        session["workspace.list"]["workspaces"][0]["label"] = "platform-team"
+        overlay, _ = self._root(session, columns=18)
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  platform-team")
+        overlay, _ = self._root(session, columns=17)
+        self.assertEqual(self._body(overlay)[0].strip(), "layers")
+
+    def test_each_read_takes_the_pane_that_has_the_focus_then(self):
+        session = _session(agents=[])
+        session["pane.current"] = _focused("w1:p1", "w1:t1", "w1")
+        overlay, _ = self._overlay(session)
+        overlay._read_root()
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  dev › code › OC | dev")
+
+        # The focus moves to another pane of the same tab. The root does not
+        # follow it while it is open ...
+        session["pane.current"] = _focused("w1:p2", "w1:t1", "w1")
+        self._screen(overlay)
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  dev › code › OC | dev")
+        # ... but the next read takes the pane that has the focus then.
+        overlay._read_root()
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  dev › code › zsh")
+
+        # A focused pane the session does not list says nothing: no place,
+        # and with no agents no line at all.
+        session["pane.current"] = _focused("w1:p9", "w1:t1", "w1")
+        overlay._read_root()
+        self.assertEqual(self._body(overlay)[0].strip(), "layers")
+
+    def test_a_read_that_finds_the_workspace_moved_closes_the_overlay(self):
+        # The focus went to another workspace with nothing from the overlay
+        # to say so. The root read is the check an action makes, so the
+        # overlay closes and the root draws no line for the old place.
+        session = _session(agents=[])
+        session["pane.current"] = _focused("w1:p1", "w1:t1", "w1")
+        overlay, _ = self._overlay(session)
+        overlay._read_root()
+        session["pane.current"] = _focused("w2:p1", "w2:t1", "w2")
+        overlay._read_root()
+        self.assertFalse(overlay.running, "the root read took the moved workspace as its baseline")
+        self.assertEqual(self._body(overlay)[0].strip(), "layers")
+
+    def test_a_focus_move_in_the_navigation_layer_shows_on_the_way_back_to_the_root(self):
+        session = _session(agents=[])
+        session["pane.current"] = _focused("w1:p1", "w1:t1", "w1")
+
+        class Moving(FakeSession):
+            def call(self, method, params=None):
+                if method == "pane.focus_direction":
+                    self.session["pane.current"] = _focused("w1:p2", "w1:t1", "w1")
+                return super().call(method, params)
+
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        client = Moving(session)
+        overlay = make_overlay(
+            tree,
+            client,
+            rows=40,
+            columns=100,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
+        )
+        overlay._read_root()
+        overlay.handle(overlay_mod.Key("char", "n"))
+        overlay.handle(overlay_mod.Key("char", "h"))
+        self.assertTrue(overlay.running, "a move within the tab closed the overlay")
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertEqual(overlay.layer_id, "root")
+        self.assertEqual(self._body(overlay)[0].rstrip(), "  dev › code › zsh")
+
+    def test_the_root_is_read_before_the_first_frame_the_overlay_draws(self):
+        # run() is the only place the root is read when the overlay opens. The
+        # other tests read it by hand, so this one runs run() on a pty: the
+        # first frame is drawn, and the loop ends after it.
+        overlay, _ = self._overlay(SESSION)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        stdin = os.fdopen(slave, "rb", buffering=0, closefd=False)
+        self.addCleanup(stdin.close)
+        self.addCleanup(os.close, slave)
+        overlay._stdin = stdin
+        out = io.StringIO()
+        overlay.out = out
+        draw = overlay.render
+
+        def render_once():
+            draw()
+            overlay.running = False
+
+        overlay.render = render_once
+        # run() sets the signal handlers and then resets them to the default;
+        # the test process keeps the ones it had.
+        handlers = [
+            (signum, signal.getsignal(signum))
+            for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        ]
+        self.addCleanup(
+            lambda: [signal.signal(signum, handler) for signum, handler in handlers]
+        )
+        overlay.run()
+        self.assertIn("dev › code › OC | dev", visible(out.getvalue()))
+
+    def test_escape_back_to_the_root_reads_the_session_again(self):
+        session = _session()
+        overlay, client = self._overlay(session)
+        overlay._read_root()
+        overlay.handle(overlay_mod.Key("char", "n"))
+        self.assertEqual(len(_list_reads(client)), 4, "opening a layer read the session")
+
+        renamed = copy.deepcopy(SESSION["workspace.list"])
+        renamed["workspaces"][0]["label"] = "renamed"
+        session["workspace.list"] = renamed
+        overlay.handle(overlay_mod.Key("esc"))
+        self.assertEqual(overlay.layer_id, "root")
+        self.assertEqual(len(_list_reads(client)), 8)
+        self.assertTrue(self._body(overlay)[0].startswith("  renamed › code"))
 
 
 if __name__ == "__main__":
