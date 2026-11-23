@@ -9,6 +9,7 @@ running session.
 """
 
 import os
+import re
 import sys
 import time
 
@@ -187,7 +188,7 @@ def main():
         print("FAIL: the overlay did not exit cleanly")
         ok = False
     seen = visible(out)
-    if "managr › navigation" not in seen:
+    if "╭─ navigation " not in seen:
         print("FAIL: the navigation layer did not render")
         ok = False
     if "focus pane left" not in seen:
@@ -232,7 +233,7 @@ def check_navigatr(ok):
     out, err = run_overlay([b"j"] + [b"j"] * index + [b"\r"])
     seen = visible(out)
 
-    if "managr › places" not in seen:
+    if "╭─ places " not in seen:
         print("FAIL: the navigatr did not render")
         ok = False
     if ">" not in seen:
@@ -267,11 +268,12 @@ def check_navigatr(ok):
     last = visible(frames[-1]) if frames else ""
     # The breadcrumb, not the word: the root lists the navigatr as its
     # "places" entry, so the word is on the screen even when the overlay is
-    # not in it.
-    if "managr › places" in last:
+    # not in it. The root's own border is a plain rule, so a border with a
+    # crumb in it is the navigatr still open.
+    if "╭─ places " in last:
         print("FAIL: escape did not leave the navigatr")
         ok = False
-    if "managr" not in last:
+    if not any(re.fullmatch(r"╭─+╮", line) for line in last.split("\r\n")):
         print("FAIL: escape did not go back to the root layer")
         ok = False
 

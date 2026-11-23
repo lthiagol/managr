@@ -62,8 +62,9 @@ NAVIGATR_TITLE = "places"
 AGENTS_ACTION = "mode:agents"
 AGENTS_TITLE = "agents"
 
-# The title of the root's frame. It is the plugin's name, not a layer's: the
-# breadcrumb of a layer starts with it.
+# The root layer's title: the plugin's name, not a layer's. The overlay does
+# not draw it -- Herdr's popup frame says it already, and the breadcrumb
+# starts below the root -- but `make tree` and the layer tree still name it.
 ROOT_TITLE = "managr"
 
 # Which layer an action belongs to when generating the flat reference.

@@ -129,6 +129,19 @@ def screen_of(overlay):
     return visible(render_raw(overlay))
 
 
+def border_lines(screen):
+    """The top and bottom border lines of a screen: the frame's two edges.
+
+    A body row starts with the frame's vertical bar, so the corner is what
+    picks out a border. The text is in the lines; the colour is not.
+    """
+    return [
+        line
+        for line in ANSI.sub("", screen).split("\r\n")
+        if line[:1] in ("╭", "╰")
+    ]
+
+
 # -- the pty ----------------------------------------------------------------
 
 

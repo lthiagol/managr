@@ -197,7 +197,7 @@ def check_keep_open():
     # If the overlay had closed on the first action, the process would have
     # exited and the nav layer would not still be rendered.
     seen = visible(out)
-    still_open = "managr › navigation" in seen and "focus left" in seen
+    still_open = "╭─ navigation " in seen and "focus left" in seen
     report(
         "a keep=true action leaves the overlay open",
         called and still_open,
@@ -920,13 +920,53 @@ def check_position_budget_guard_is_real():
         "a position that widens the border fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "        fill = max(\n"
-            "            1, inner - 3 - table.visible_width(shown) - badge_width - spacer\n"
-            "        )",
-            "        fill = max(1, inner - 3 - table.visible_width(shown))",
+            "        fill = max(1, inner - lead_width - badge_width - spacer)\n",
+            "        fill = max(1, inner - lead_width)\n",
         )],
         "test_layers.py",
         "the position's width budget",
+    )
+
+
+def check_root_border_guard_is_real():
+    """Put the root's crumb back in the border and confirm the tests catch it.
+
+    Herdr's popup frame already says "Managr", so the root's border is a
+    plain rule. A crumb for the root is the same word twice.
+    """
+    check_revert(
+        "a root border that names managr fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        parts = []\n"
+            "        if self.navigatr is not None:\n"
+            "            parts.append(AGENTS_TITLE",
+            "        parts = [self.tree.root.title]\n"
+            "        if self.navigatr is not None:\n"
+            "            parts.append(AGENTS_TITLE",
+        )],
+        "test_layers.py",
+        "the root's crumb, the word the frame already says",
+    )
+
+
+def check_empty_border_guard_is_real():
+    """Give an empty border its gap back and confirm the tests catch it.
+
+    With no text the rule has to run straight from the corner to the badge.
+    A gap around nothing is a border that is missing its word.
+    """
+    check_revert(
+        "a border with no text and a gap around it fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        lead = [hint, FRAME_HORIZONTAL, reset, \" \", shown, \" \"] if shown else []\n"
+            "        lead_width = table.visible_width(shown) + 3 if shown else 0\n",
+            "        lead = [hint, FRAME_HORIZONTAL, reset, \" \", shown, \" \"]\n"
+            "        lead_width = table.visible_width(shown) + 3\n",
+        )],
+        "test_layers.py",
+        "the gap around an empty border",
     )
 
 
@@ -3375,6 +3415,8 @@ def main():
     check_reference_slash_guard_is_real()
     check_reference_hint_guard_is_real()
     check_places_title_guard_is_real()
+    check_root_border_guard_is_real()
+    check_empty_border_guard_is_real()
     check_root_context_render_guard_is_real()
     check_root_context_failure_guard_is_real()
     check_root_context_ladder_guard_is_real()

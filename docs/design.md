@@ -468,6 +468,10 @@ user's `[[keys.command]]` entries and every installed plugin's actions.
   the line, so content gets two columns less and the right border is in one
   column on every row. The frame never pads a line that is too wide: that
   would hide the bug the anti-wrap guard exists to catch.
+- **The top border names only the path below the root**: `panes`, or
+  `custom › panes` for a deeper stack, the last crumb in the accent. The root's
+  border is a plain rule. Herdr's popup frame already says "Managr", so saying
+  it again is noise.
 - **The glyphs are Nerd Font v3 icons**, one per layer and per reference
   group, one column wide (`table.char_width` counts the private use area as
   one: a terminal that cannot draw the glyph shows a box, also one column).

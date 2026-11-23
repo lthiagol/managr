@@ -2545,17 +2545,18 @@ class Overlay:
         room = inner - 4
         badge_shown, badge_width, spacer = self._badge_layout(badge, room)
         shown = truncate(text, max(1, room - badge_width - spacer))
-        fill = max(
-            1, inner - 3 - table.visible_width(shown) - badge_width - spacer
-        )
         accent = self.palette.accent
         hint = self.palette.hint
         reset = self.palette.reset
+        # With no text the rule runs straight from the corner to the badge. A
+        # gap around nothing ("╭─  ─") reads as a missing word.
+        lead = [hint, FRAME_HORIZONTAL, reset, " ", shown, " "] if shown else []
+        lead_width = table.visible_width(shown) + 3 if shown else 0
+        fill = max(1, inner - lead_width - badge_width - spacer)
         return "".join(
             [
                 accent, left, reset,
-                hint, FRAME_HORIZONTAL, reset,
-                " ", shown, " ",
+                *lead,
                 hint, badge_shown, " " if badge_shown else "",
                 hint, FRAME_HORIZONTAL * fill, reset,
                 hint, right, reset,
@@ -2588,12 +2589,14 @@ class Overlay:
         return line
 
     def _breadcrumb(self):
-        """The path to the current layer: "managr › panes".
+        """The path below the root: "panes", or "custom › panes".
 
-        The last crumb is the layer you are in, and it is the one that is
-        coloured: it answers "where am I?" at a glance.
+        The root has no crumb. Herdr's popup frame already says "Managr", so
+        saying it again in our border is noise, and the root's border is a
+        plain rule. The last crumb is the layer you are in, and it is the one
+        that is coloured: it answers "where am I?" at a glance.
         """
-        parts = [self.tree.root.title]
+        parts = []
         if self.navigatr is not None:
             parts.append(AGENTS_TITLE if self._is_agents() else tree_mod.NAVIGATR_TITLE)
         else:
@@ -2601,15 +2604,15 @@ class Overlay:
                 layer = self.tree.layer(layer_id)
                 if layer is not None:
                     parts.append(layer.title)
-        if len(parts) < 2:
-            return parts[0]
-        return "%s › %s%s%s%s" % (
-            " › ".join(parts[:-1]),
+        if not parts:
+            return ""
+        last = "%s%s%s%s" % (
             self.palette.accent,
             self.palette.bold,
             parts[-1],
             self.palette.reset,
         )
+        return " › ".join(parts[:-1] + [last])
 
     def _footer_text(self, width=None):
         """The key hints: what the keys do, on the screen they are drawn on.

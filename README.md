@@ -124,7 +124,7 @@ row rather than taking a row of its own: an agent's pane *is* the pane that
 hosts it, so a separate row was a second name for the same destination.
 
 ```
-╭─ managr › places 4 spaces · 7 panes ────────────────────────────────────────╮
+╭─ places 4 spaces · 7 panes ─────────────────────────────────────────────────╮
 │  the spaces, tabs and panes of this session                                 │
 │  > 1 ▾  → tmp  2 tabs · 2 panes · 1 agent                                  │
 │      ├─  → main  1 pane · 1 agent                                          │
@@ -179,7 +179,7 @@ Every agent in the session, in one flat list, **the ones that want attention
 first**: blocked, then working, then done, then idle, then unknown.
 
 ```
-╭─ managr › agents 4 agents · 1 blocked ──────────────────────────────────────╮
+╭─ agents 4 agents · 1 blocked ───────────────────────────────────────────────╮
 │  every agent in this session, the urgent ones first                         │
 │  >   1 ◉ blocked cursor                                 training-prod › main│
 │      2 ◐ working opencode                                    next-key › main│
@@ -222,7 +222,7 @@ focus between panes leaves it open.
 than the plugin's.
 
 ```
-╭─ managr › custom ───────────────────────────────────────────────────────────╮
+╭─ custom ────────────────────────────────────────────────────────────────────╮
 │  your own commands, and the actions of every plugin                         │
 │  a  layered keymap                C-a space     press this in herdr         │
 │  b  say hi                        C-a l                                       │

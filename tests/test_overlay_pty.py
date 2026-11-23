@@ -625,7 +625,7 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
         self.assertIn("OC | dev", frame)
         self.assertIn("opencode", frame)
         self.assertIn("ops", frame)
-        self.assertIn("managr › places", frame)
+        self.assertIn("╭─ places ", frame)
 
     def test_the_cursor_is_on_the_screen(self):
         out, err = self._run_driver([b"j", b"\x03"])
@@ -696,11 +696,12 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
         # The last frame is the one the user is left looking at: the root
         # layer again, because Escape left the navigatr.
         after = ANSI.sub("", frames[-1])
-        self.assertIn("managr", after)
-        # The breadcrumb no longer names the places navigatr, and neither
-        # does the hint: the root lists it as an entry, so the word is on
-        # the screen -- but the overlay is not in it.
-        self.assertNotIn("managr › places", after)
+        # The root's border is a plain rule: no breadcrumb, so no title and
+        # no "places". The hint does not name the navigatr either: the root
+        # lists it as an entry, so the word is on the screen -- but the
+        # overlay is not in it.
+        self.assertRegex(after, r"(?m)^╭─+╮")
+        self.assertNotIn("╭─ places", after)
         self.assertNotIn("the spaces, tabs and panes", after)
         # And the overlay is still running: the process only stopped
         # because the test sent ctrl-c.
@@ -746,7 +747,7 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
         # The second navigatr: the same program, a flat list.
         out, err = self._run_driver([b"a", b"\x03"])
         frame = ANSI.sub("", last_frame(out))
-        self.assertIn("managr › agents", frame)
+        self.assertIn("╭─ agents ", frame)
         self.assertIn("opencode", frame)
         # The status is a glyph and a word.
         self.assertIn("●", frame)

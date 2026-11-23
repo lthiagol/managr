@@ -36,6 +36,7 @@ from managr import visuals as visuals_mod  # noqa: E402
 from support import (  # noqa: E402
     ANSI,
     after_scroll,
+    border_lines,
     display_width,
     make_overlay,
     render_raw,
@@ -5950,12 +5951,14 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
     def test_the_breadcrumb_says_places(self):
         overlay, _ = self._overlay(session=AGENTS_SESSION)
         self._open(overlay)
-        self.assertIn("managr › places", self._screen(overlay))
+        self.assertIn("╭─ places ", self._screen(overlay))
+        self.assertNotIn("managr", "".join(border_lines(self._screen(overlay))))
 
     def test_the_breadcrumb_says_agents(self):
         overlay, _ = self._overlay(session=AGENTS_SESSION)
         self._open_agents(overlay)
-        self.assertIn("managr › agents", self._screen(overlay))
+        self.assertIn("╭─ agents ", self._screen(overlay))
+        self.assertNotIn("managr", "".join(border_lines(self._screen(overlay))))
 
     def test_the_hint_says_what_the_list_is(self):
         overlay, _ = self._overlay(session=AGENTS_SESSION)
@@ -7326,9 +7329,13 @@ class TestTheRootSections(unittest.TestCase):
         first = HINT_FIRST_PHRASE.split(hint)[0]
         return table_mod.visible_width(line[: line.index(first)])
 
-    def test_the_frame_is_titled_managr(self):
+    def test_the_root_frame_is_a_plain_rule(self):
+        # Herdr's popup frame already says "Managr", so the root's border
+        # carries no title: a rule from corner to corner, no gap.
         overlay = make_overlay(self._tree(), rows=40, columns=59, layer_id="root")
-        self.assertTrue(screen_of(overlay).split("\r\n")[0].startswith("╭─ managr "))
+        screen = screen_of(overlay)
+        self.assertRegex(screen.split("\r\n")[0], r"^╭─+╮$")
+        self.assertNotIn("managr", "".join(border_lines(screen)))
 
     def test_the_root_has_three_titled_sections_in_order(self):
         for inner in (56, 77):
@@ -7517,10 +7524,24 @@ class TestTheRootSections(unittest.TestCase):
         self.assertIsNotNone(overlay.input_prompt, "rename did not ask for a value")
         self.assertEqual(overlay._footer_text(width=80), "enter confirm · esc cancel")
 
-    def test_the_breadcrumb_of_a_layer_starts_with_managr(self):
+    def test_the_breadcrumb_of_a_layer_is_the_path_below_the_root(self):
         overlay, _ = self._root(77)
+        self.assertEqual(overlay._breadcrumb(), "")
         overlay.handle(overlay_mod.Key("char", "p"))
-        self.assertEqual(ANSI.sub("", overlay._breadcrumb()), "managr › panes")
+        self.assertEqual(ANSI.sub("", overlay._breadcrumb()), "panes")
+        self.assertNotIn("managr", "".join(border_lines(screen_of(overlay))))
+
+    def test_a_deeper_stack_keeps_its_separators_and_colours_the_last_crumb(self):
+        # Nothing in the bundled tree stacks two layers, so the stack is set
+        # by hand: the separators are the only thing this checks.
+        overlay, _ = self._root(77)
+        overlay.stack = ["panes", "spaces"]
+        self.assertEqual(
+            ANSI.sub("", overlay._breadcrumb()),
+            "%s › %s" % (overlay.tree.layer("panes").title, overlay.tree.layer("spaces").title),
+        )
+        last = overlay.tree.layer("spaces").title
+        self.assertIn("%s%s%s" % (overlay.palette.accent, overlay.palette.bold, last), overlay._breadcrumb())
 
     def test_the_filter_hides_the_tool_cells_that_do_not_match(self):
         overlay, _ = self._root(77)
