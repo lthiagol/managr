@@ -620,15 +620,14 @@ def check_input_budget_guard_is_real():
             "        prompt = truncate(self.input_prompt, max(1, width // 2))\n"
             "        room = width - table.visible_width(prompt) - 1\n"
             "        buffer = truncate(self.input_buffer, max(0, room))\n"
-            "        return prompt, buffer, \" \" if room > 0 else \"\"\n",
+            "        return prompt, \" \" if room > 0 else \"\", buffer\n",
             "        prompt = truncate(self.input_prompt, width)\n"
             "        buffer = truncate(self.input_buffer, width)\n"
-            "        return prompt, buffer, \" \"\n",
+            "        return prompt, \" \", buffer\n",
         ), (
             "src/managr/overlay.py",
-            "                truncate(\"end to confirm · esc to cancel\", inner),\n",
-
-            "                \"end to confirm · esc to cancel\",\n",
+            "self._line(\"enter to confirm · esc to cancel\", self.palette.hint, inner)",
+            "self.palette.hint + \"enter to confirm · esc to cancel\" + self.palette.reset",
         )],
         "test_layers.py",
         "the input budget",
@@ -800,25 +799,18 @@ def check_icons_guard_is_real():
 # The keys that scroll. `j` and `k` are not among them: they are actions in
 # the panes and the navigation layers.
 SCROLL_KEYS = (
-    "        if key.name == \"up\":\n"
-    "            self._scroll(-1)\n"
-    "            return True\n"
-    "        if key.name == \"down\":\n"
-    "            self._scroll(1)\n"
-    "            return True\n"
-    "        if key.name == \"pageup\":\n"
-    "            self._scroll(-self._page())\n"
-    "            return True\n"
-    "        if key.name == \"pagedown\":\n"
-    "            self._scroll(self._page())\n"
-    "            return True\n"
-    "        if key.name == \"ctrl-d\":\n"
-    "            self._scroll(self._page())\n"
-    "            return True\n"
-    "        if key.name == \"ctrl-u\" or (key.name == \"char\" and key.char == CTRL_U):\n"
-    "            self._scroll(-self._page())\n"
-    "            return True\n"
+    "SCROLL_KEYS = {\n"
+    "    \"up\": (-1, False),\n"
+    "    \"down\": (1, False),\n"
+    "    \"pageup\": (-1, True),\n"
+    "    \"pagedown\": (1, True),\n"
+    "    \"ctrl-d\": (1, True),\n"
+    "    \"ctrl-u\": (-1, True),\n"
+    "}\n"
 )
+
+# The table with no keys in it: every scroll key is then not one of them.
+SCROLL_KEYS_OFF = "SCROLL_KEYS = {}\n"
 
 # The filter that narrows the rows.
 FILTER_NARROWS = (
@@ -839,7 +831,7 @@ def check_scroll_guard_is_real():
         [(
             "src/managr/overlay.py",
             SCROLL_KEYS,
-            "",
+            SCROLL_KEYS_OFF,
         )],
         "test_layers.py",
         "the scroll keys",
@@ -988,15 +980,11 @@ def check_arrow_keys_guard_is_real():
         "an arrow key that runs an action fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "        if key.name == \"up\":\n"
-            "            self._scroll(-1)\n"
-            "            return True\n"
-            "        if key.name == \"down\":\n"
-            "            self._scroll(1)\n"
-            "            return True\n",
+            "        move = self._move_cursor if self.navigatr is not None else self._scroll\n",
             "        if key.name in (\"up\", \"down\"):\n"
             "            self.handle(Key(\"char\", \"j\"))\n"
-            "            return True\n",
+            "            return True\n"
+            "        move = self._move_cursor if self.navigatr is not None else self._scroll\n",
         )],
         "test_layers.py",
         "the arrow keys",
@@ -1070,6 +1058,46 @@ def check_group_heading_once_guard_is_real():
         )],
         "test_layers.py",
         "the heading shown once",
+    )
+
+
+def check_detail_budget_guard_is_real():
+    """Draw the detail region where the budget gave it no room.
+
+    The render and the budget have to agree on whether the region is there.
+    Drawn over rows the list was given, it pushes the cursor's row off the
+    bottom of the window.
+    """
+    check_revert(
+        "a detail region drawn where the budget left it no room fails the navigatr tests",
+        [(
+            "src/managr/overlay.py",
+            "        if self._detail_rows(rows) == 0:\n"
+            "            return []\n",
+            "",
+        )],
+        "test_layers.py",
+        "the detail region at a small height",
+    )
+
+
+def check_input_cursor_guard_is_real():
+    """Indent the input line for the cursor only, and confirm the tests catch it.
+
+    The cursor is put by the same text the line is drawn with. Indenting
+    only the measured copy puts the cursor two columns past the text.
+    """
+    check_revert(
+        "a cursor put past the typed text fails the input state tests",
+        [(
+            "src/managr/overlay.py",
+            "            prompt, separator, buffer = self._input_line(inner)\n"
+            "            return prompt + separator + buffer\n",
+            "            prompt, separator, buffer = self._input_line(inner)\n"
+            "            return ROW_INDENT + prompt + separator + buffer\n",
+        )],
+        "test_layers.py",
+        "the cursor on the input line",
     )
 
 
@@ -1204,7 +1232,7 @@ def check_scroll_pty_guard_is_real():
         [(
             "src/managr/overlay.py",
             SCROLL_KEYS,
-            "",
+            SCROLL_KEYS_OFF,
         )],
         "test_overlay_pty.py",
         "the scroll keys, in a pty",
@@ -1747,12 +1775,12 @@ def check_session_data_path_guard_is_real():
         "a colour in the path of the detail region fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "                    truncate(self._plain_text(row.path), inner),",
-            "                    truncate(row.path, inner),",
+            "self._line(row.path, self.palette.hint, inner, outside=True)",
+            "self._line(row.path, self.palette.hint, inner)",
         ), (
             "src/managr/overlay.py",
-            "                    truncate(self._plain_text(row.cwd), inner),",
-            "                    truncate(row.cwd, inner),",
+            "self._line(row.cwd, self.palette.chord, inner, outside=True)",
+            "self._line(row.cwd, self.palette.chord, inner)",
         )],
         "test_layers.py",
         "a colour in the path or the directory",
@@ -2872,7 +2900,7 @@ def check_custom_scroll_budget_guard_is_real():
             "        chrome = self._layer_chrome(layer, inner, items)\n"
             "        return items, self._budget(rows, len(chrome), frame)\n",
             "        items = self._visible_items(layer)\n"
-            "        chrome = self._chrome(layer, inner, items)\n"
+            "        chrome = self._chrome_lines(layer.hint, inner, items)\n"
             "        return items, self._budget(rows, len(chrome), frame)\n",
         )],
         "test_layers.py",
@@ -2963,19 +2991,22 @@ def check_overflow_width_guard_is_real():
         "an overflow line that is too wide fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "                    truncate(\n"
-            "                        \"%d %s have no key: they cannot be run from here\"\n"
-            "                        % (\n"
-            "                            self.custom_unkeyed,\n"
-            "                            \"entry\" if self.custom_unkeyed == 1 else \"entries\",\n"
-            "                        ),\n"
-            "                        inner,\n"
-            "                    ),\n",
+            "                self._line(\n"
             "                    \"%d %s have no key: they cannot be run from here\"\n"
             "                    % (\n"
             "                        self.custom_unkeyed,\n"
             "                        \"entry\" if self.custom_unkeyed == 1 else \"entries\",\n"
-            "                    ),\n",
+            "                    ),\n"
+            "                    self.palette.hint,\n"
+            "                    inner,\n"
+            "                )\n",
+            "                self.palette.hint\n"
+            "                + \"%d %s have no key: they cannot be run from here\"\n"
+            "                % (\n"
+            "                    self.custom_unkeyed,\n"
+            "                    \"entry\" if self.custom_unkeyed == 1 else \"entries\",\n"
+            "                )\n"
+            "                + self.palette.reset\n",
         )],
         "test_layers.py",
         "the width of the overflow line",
@@ -3093,6 +3124,8 @@ def main():
     check_frame_height_pty_guard_is_real()
     check_position_guard_is_real()
     check_position_budget_guard_is_real()
+    check_detail_budget_guard_is_real()
+    check_input_cursor_guard_is_real()
     check_arrow_keys_guard_is_real()
     check_filter_guard_is_real()
     check_filter_owns_the_keys_guard_is_real()

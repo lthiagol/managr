@@ -259,6 +259,21 @@ SHOW_CURSOR = "\x1b[?25h"
 # the key is recognised here, next to the other scroll keys.
 CTRL_U = "\x15"
 
+# The scroll keys, and how far each one moves: the sign of the move, and
+# whether it is a page or a row. Both the layers and the navigatrs read
+# this table, and the mover they hand it to is what differs between them.
+#
+# `j` and `k` are not among them: they are actions in the panes and the
+# navigation layers, and taking them would make those actions unreachable.
+SCROLL_KEYS = {
+    "up": (-1, False),
+    "down": (1, False),
+    "pageup": (-1, True),
+    "pagedown": (1, True),
+    "ctrl-d": (1, True),
+    "ctrl-u": (-1, True),
+}
+
 
 class Key:
     """A decoded keystroke."""
@@ -592,7 +607,7 @@ class Overlay:
             self.out.write(self._top_border(inner) + NL)
 
         body = self._body(layer, inner, rows, frame)
-        detail = self._detail_region(inner)
+        detail = self._detail_region(inner, rows)
         if frame:
             # The frame fills the popup. The bottom border is on the last
             # row of the window, and the space between the borders is the
@@ -629,14 +644,16 @@ class Overlay:
         filter (the query that narrows the rows). Both are a line of
         text with the cursor at the end of it.
         """
+        # The text comes from the same functions the body draws it with, so
+        # the cursor is put at the end of what is on the screen. The input
+        # line is not indented: the cursor was two columns too far right
+        # when the two disagreed.
         if self.input_prompt is not None:
-            prompt, buffer, separator = self._input_line(inner)
-            return ROW_INDENT + prompt + separator + buffer
+            prompt, separator, buffer = self._input_line(inner)
+            return prompt + separator + buffer
         if self.filtering:
-            room = inner - table.visible_width(FILTER_KEY) - 1
-            buffer = truncate(self.filter_draft, max(0, room))
-            separator = " " if room > 0 else ""
-            return FILTER_KEY + separator + buffer
+            prompt, separator, buffer = self._filter_text(inner)
+            return prompt + separator + buffer
         return ""
 
     def _cursor_home(self, inner, layer, frame):
@@ -657,7 +674,7 @@ class Overlay:
         column = (2 if frame else 1) + table.visible_width(text)
         return "\x1b[%d;%dH" % (row, column)
 
-    def _hint_text(self, layer):
+    def _hint_text(self, layer=None):
         """The hint line above the rows, whatever is on the screen."""
         if self.navigatr is not None:
             return AGENTS_HINT if self._is_agents() else NAVIGATR_HINT
@@ -694,20 +711,38 @@ class Overlay:
         """
         return table.strip_ansi(str(text))
 
-    def _detail_region(self, inner):
+    def _line(self, text, colour, inner, outside=False):
+        """One line of the body: `text` cut to `inner` columns, in `colour`.
+
+        `outside` is for text that did not come from the overlay -- a
+        program's title, a message the server sent, a line of the user's
+        own file. Its escape sequences are stripped first, so they cannot
+        move the cursor or close the colour run of a band.
+        """
+        if outside:
+            text = self._plain_text(text)
+        return self._paint(truncate(text, inner), colour)
+
+    def _detail_region(self, inner, rows):
         """The lines under the list: where the cursor is, and where it works.
 
         The path of the row under the cursor -- the space, the tab and the
         row's own name, in full -- and the directory it is in. The row
         cannot carry them: its own name is cut to fit and the directory is
         not in it at all.
+
+        It is drawn only when `_budget` has left it room, so the render and
+        the budget agree on whether it is there: a region drawn over rows the
+        budget gave to the list pushes the cursor's row off the bottom.
         """
         if self.navigatr is None:
             return []
-        rows = self._navigatr_visible()
-        if not rows:
+        if self._detail_rows(rows) == 0:
             return []
-        row = rows[min(self.navigatr.cursor, len(rows) - 1)]
+        items = self._navigatr_visible()
+        if not items:
+            return []
+        row = items[min(self.navigatr.cursor, len(items) - 1)]
         lines = []
         # The path and the directory are the session's own data -- the
         # names of the space, the tab and the pane, and the directory the
@@ -715,23 +750,9 @@ class Overlay:
         # as well. A pane's title can hold one, and a cursor move in the
         # middle of this line pushes the frame's border out of the panel.
         if row.path:
-            lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.hint,
-                    truncate(self._plain_text(row.path), inner),
-                    self.palette.reset,
-                )
-            )
+            lines.append(self._line(row.path, self.palette.hint, inner, outside=True))
         if row.cwd:
-            lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.chord,
-                    truncate(self._plain_text(row.cwd), inner),
-                    self.palette.reset,
-                )
-            )
+            lines.append(self._line(row.cwd, self.palette.chord, inner, outside=True))
         while len(lines) < DETAIL_ROWS:
             lines.append("")
         return lines[:DETAIL_ROWS]
@@ -877,19 +898,11 @@ class Overlay:
         program rather than as something else that happens to be drawn in
         the same frame.
         """
-        hint = AGENTS_HINT if self._is_agents() else NAVIGATR_HINT
-        lines = self._chrome_lines(hint, inner, items)
+        lines = self._chrome_lines(self._hint_text(), inner, items)
 
         error = self.navigatr.error if self.navigatr is not None else ""
         if error:
-            lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.err,
-                    truncate(self._plain_text(error), inner),
-                    self.palette.reset,
-                )
-            )
+            lines.append(self._line(error, self.palette.err, inner, outside=True))
         elif not items and not self._query():
             # Nothing at all: say so plainly, rather than showing an empty
             # box that looks like a broken overlay.
@@ -898,14 +911,7 @@ class Overlay:
                 if self._is_agents()
                 else "no workspaces in this session"
             )
-            lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.err,
-                    truncate(empty, inner),
-                    self.palette.reset,
-                )
-            )
+            lines.append(self._line(empty, self.palette.err, inner))
         return lines
 
     def _folded_spaces(self, rows):
@@ -1672,14 +1678,9 @@ class Overlay:
         lines = []
         if layer.hint:
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.hint,
-                    truncate(ROW_INDENT + layer.hint, inner),
-                    self.palette.reset,
-                )
+                self._line(ROW_INDENT + layer.hint, self.palette.hint, inner, outside=True)
             )
-        prompt, buffer, separator = self._input_line(inner)
+        prompt, separator, buffer = self._input_line(inner)
         lines.append(
             "%s%s%s%s%s%s%s"
             % (
@@ -1692,35 +1693,26 @@ class Overlay:
                 self.palette.reset,
             )
         )
+        # Enter confirms and Escape cancels: the hint names the keys that
+        # do that, and only those.
         lines.append(
-            "%s%s%s"
-            % (
-                self.palette.hint,
-                truncate("end to confirm · esc to cancel", inner),
-                self.palette.reset,
-            )
+            self._line("enter to confirm · esc to cancel", self.palette.hint, inner)
         )
         return lines
-
-    def _chrome(self, layer, inner, items):
-        """The lines around the rows: the hint, the filter and the messages.
-
-        They are counted against the screen, so the number of rows that fit
-        depends on what is here.
-        """
-        return self._chrome_lines(layer.hint if layer is not None else "", inner, items)
 
     def _layer_chrome(self, layer, inner, items):
         """The lines around the rows of a layer, the custom layer's included.
 
-        The custom layer has things to say for itself: that there is
-        nothing to run, that the plugins' actions could not be read, or
-        that some of them were left out. Those lines are rows on the
-        screen like any other, so they have to be in the count that decides
-        how many rows fit -- otherwise the window is k rows too large and
-        the last k rows can never be scrolled into view.
+        The hint, the filter and the messages, and then, for the custom
+        layer, what it has to say for itself: that there is nothing to run,
+        that the plugins' actions could not be read, or that some of them
+        were left out. Those lines are rows on the screen like any other,
+        so they have to be in the count that decides how many rows fit --
+        otherwise the window is k rows too large and the last k rows can
+        never be scrolled into view.
         """
-        lines = self._chrome(layer, inner, items)
+        hint = layer.hint if layer is not None else ""
+        lines = self._chrome_lines(hint, inner, items)
         if self.layer_id == custom_mod.LAYER_ID:
             lines.extend(self._custom_lines(inner, items))
         return lines
@@ -1737,12 +1729,7 @@ class Overlay:
         if hint:
             # The hint is set in from the edge, like the rows it describes.
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.hint,
-                    truncate(ROW_INDENT + hint, inner),
-                    self.palette.reset,
-                )
+                self._line(ROW_INDENT + hint, self.palette.hint, inner, outside=True)
             )
 
         if self.filtering or self.filter_query:
@@ -1750,29 +1737,18 @@ class Overlay:
 
         if self.message:
             colour = self.palette.ok if self.message_kind == "ok" else self.palette.err
-            lines.append(
-                "%s%s%s"
-                % (
-                    colour,
-                    truncate(self._plain_text(self.message), inner),
-                    self.palette.reset,
-                )
-            )
+            lines.append(self._line(self.message, colour, inner, outside=True))
 
         # A key used twice in one layer makes one of the two items
         # unreachable. Say so instead of dropping one in silence.
         duplicates = sorted(set(self._duplicate_keys()))
         if duplicates:
             lines.append(
-                "%s%s%s"
-                % (
+                self._line(
+                    "duplicate key: %s" % ", ".join(repr(key) for key in duplicates),
                     self.palette.err,
-                    truncate(
-                        "duplicate key: %s"
-                        % ", ".join(repr(key) for key in duplicates),
-                        inner,
-                    ),
-                    self.palette.reset,
+                    inner,
+                    outside=True,
                 )
             )
 
@@ -1781,11 +1757,11 @@ class Overlay:
             # like a broken overlay, and the user cannot tell whether the
             # filter or the layer is at fault.
             lines.append(
-                "%s%s%s"
-                % (
+                self._line(
+                    "no match for %s" % self._query(),
                     self.palette.err,
-                    truncate("no match for %s" % self._query(), inner),
-                    self.palette.reset,
+                    inner,
+                    outside=True,
                 )
             )
 
@@ -1803,39 +1779,28 @@ class Overlay:
         lines = []
         if self.custom_error:
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.err,
-                    truncate(self.custom_error, inner),
-                    self.palette.reset,
-                )
+                self._line(self.custom_error, self.palette.err, inner, outside=True)
             )
         elif not items and not self._query():
             # Nothing at all: say so plainly, rather than showing an empty
             # box that looks like a broken overlay.
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.err,
-                    truncate("no custom commands and no plugin actions", inner),
-                    self.palette.reset,
+                self._line(
+                    "no custom commands and no plugin actions", self.palette.err, inner
                 )
             )
         if self.custom_skipped:
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.hint,
-                    truncate(
-                        "%d %s left out: %s"
-                        % (
-                            len(self.custom_skipped),
-                            "entry" if len(self.custom_skipped) == 1 else "entries",
-                            "; ".join(self.custom_skipped),
-                        ),
-                        inner,
+                self._line(
+                    "%d %s left out: %s"
+                    % (
+                        len(self.custom_skipped),
+                        "entry" if len(self.custom_skipped) == 1 else "entries",
+                        "; ".join(self.custom_skipped),
                     ),
-                    self.palette.reset,
+                    self.palette.hint,
+                    inner,
+                    outside=True,
                 )
             )
         if self.custom_unkeyed:
@@ -1844,18 +1809,14 @@ class Overlay:
             # listed -- the filter finds them -- but no key runs them, so
             # the layer says so rather than leave rows that look runnable.
             lines.append(
-                "%s%s%s"
-                % (
-                    self.palette.hint,
-                    truncate(
-                        "%d %s have no key: they cannot be run from here"
-                        % (
-                            self.custom_unkeyed,
-                            "entry" if self.custom_unkeyed == 1 else "entries",
-                        ),
-                        inner,
+                self._line(
+                    "%d %s have no key: they cannot be run from here"
+                    % (
+                        self.custom_unkeyed,
+                        "entry" if self.custom_unkeyed == 1 else "entries",
                     ),
-                    self.palette.reset,
+                    self.palette.hint,
+                    inner,
                 )
             )
         return lines
@@ -1868,11 +1829,7 @@ class Overlay:
         -- the user has to be able to see what is hiding rows -- but it is
         not editable until "/" is pressed again.
         """
-        prompt = FILTER_KEY
-        buffer = self.filter_draft if self.filtering else self.filter_query
-        room = inner - table.visible_width(prompt) - 1
-        buffer = truncate(buffer, max(0, room))
-        separator = " " if room > 0 else ""
+        prompt, separator, buffer = self._filter_text(inner)
         if self.filtering:
             return "%s%s%s%s%s%s%s" % (
                 self.palette.accent,
@@ -1898,6 +1855,17 @@ class Overlay:
     def _query(self):
         """The filter in force: the one being typed, or the applied one."""
         return self.filter_draft if self.filtering else self.filter_query
+
+    def _filter_text(self, inner):
+        """The filter as it is drawn: the key, the separator and the query.
+
+        The drawn line and the line the cursor is put on both come from
+        here, so the cursor is where the typing is.
+        """
+        room = inner - table.visible_width(FILTER_KEY) - 1
+        buffer = truncate(self._query(), max(0, room))
+        separator = " " if room > 0 else ""
+        return FILTER_KEY, separator, buffer
 
     def _matches(self, item, query):
         """True when the item's description, its key or its chord has it."""
@@ -2058,65 +2026,26 @@ class Overlay:
 
         The same keys scroll in browsing mode and while the filter is
         open: the arrows were ignored before the scroll existed, so they
-        are free, and `j` and `k` are not among them because they are
-        actions in the panes and navigation layers.
+        are free. The table is SCROLL_KEYS.
 
         In the navigatr the same keys move the cursor instead of the
         window: there the cursor is the position, and the window follows
-        it.
+        it. The keys are the same; only the mover differs.
         """
-        if self.navigatr is not None:
-            return self._navigatr_scroll_by_key(key)
-        if key.name == "up":
-            self._scroll(-1)
-            return True
-        if key.name == "down":
-            self._scroll(1)
-            return True
-        if key.name == "pageup":
-            self._scroll(-self._page())
-            return True
-        if key.name == "pagedown":
-            self._scroll(self._page())
-            return True
-        if key.name == "ctrl-d":
-            self._scroll(self._page())
-            return True
-        if key.name == "ctrl-u" or (key.name == "char" and key.char == CTRL_U):
-            self._scroll(-self._page())
-            return True
-        return False
+        move = self._move_cursor if self.navigatr is not None else self._scroll
+        name = key.name
+        if key.name == "char" and key.char == CTRL_U:
+            name = "ctrl-u"
+        if name not in SCROLL_KEYS:
+            return False
+        sign, page = SCROLL_KEYS[name]
+        move(sign * (self._page() if page else 1))
+        return True
 
     def _page(self):
         """How far a page key moves: half the visible rows, at least one."""
         _items, budget = self._window_state()
         return max(1, budget // 2)
-
-    def _navigatr_scroll_by_key(self, key):
-        """The scroll keys, in the navigatr: they move the cursor.
-
-        The window follows the cursor, so the user never has to think about
-        which of the two is moving.
-        """
-        if key.name == "up":
-            self._move_cursor(-1)
-            return True
-        if key.name == "down":
-            self._move_cursor(1)
-            return True
-        if key.name == "pageup":
-            self._move_cursor(-self._page())
-            return True
-        if key.name == "pagedown":
-            self._move_cursor(self._page())
-            return True
-        if key.name == "ctrl-d":
-            self._move_cursor(self._page())
-            return True
-        if key.name == "ctrl-u" or (key.name == "char" and key.char == CTRL_U):
-            self._move_cursor(-self._page())
-            return True
-        return False
 
     # -- the frame -----------------------------------------------------------
 
@@ -2156,22 +2085,15 @@ class Overlay:
         A "44/44" on a list that fits says nothing, and a position that is
         not there is worse than no position at all.
         """
+        if not self._view_total or self._view_total <= self._view_budget:
+            return ""
+        # In the navigatr the cursor is the position, and the window is only
+        # where it happens to be drawn. In a layer it is the first row shown.
         if self.navigatr is not None:
-            return self._navigatr_position()
-        if not self._view_total or self._view_total <= self._view_budget:
-            return ""
-        return "%d/%d" % (self._view_first, self._view_total)
-
-    def _navigatr_position(self):
-        """Where the cursor is in the tree, e.g. "3/17".
-
-        The cursor, not the window: in the navigatr the cursor is the
-        position, and the window is only where it happens to be drawn.
-        """
-        if not self._view_total or self._view_total <= self._view_budget:
-            return ""
-        cursor = self.navigatr.cursor if self.navigatr is not None else 0
-        return "%d/%d" % (cursor + 1, self._view_total)
+            current = self.navigatr.cursor + 1
+        else:
+            current = self._view_first
+        return "%d/%d" % (current, self._view_total)
 
     def _badge_layout(self, badge, room):
         """The badge, how wide it is, and the space before it.
@@ -2406,11 +2328,7 @@ class Overlay:
         text = self._footer_text(inner - len(ROW_INDENT) - taken)
         if position:
             text = "%s · %s" % (text, position)
-        return "%s%s%s" % (
-            self.palette.hint,
-            truncate(ROW_INDENT + text, inner),
-            self.palette.reset,
-        )
+        return self._line(ROW_INDENT + text, self.palette.hint, inner)
 
     def _input_line(self, width):
         """The prompt and the buffer, budgeted against one width.
@@ -2423,12 +2341,12 @@ class Overlay:
         The prompt gets at most half the line: it is a fixed label, and the
         buffer is what the user is typing.
 
-        Returns (prompt, buffer, separator).
+        Returns (prompt, separator, buffer), in the order they are drawn.
         """
         prompt = truncate(self.input_prompt, max(1, width // 2))
         room = width - table.visible_width(prompt) - 1
         buffer = truncate(self.input_buffer, max(0, room))
-        return prompt, buffer, " " if room > 0 else ""
+        return prompt, " " if room > 0 else "", buffer
 
     def _item_row(self, item):
         """The cells of one item row: key, icon, description, chord and note."""
@@ -2732,7 +2650,7 @@ class Overlay:
             self.message_kind = "err"
             return
         # The scroll keys: up, down, the page keys and ctrl+d / ctrl+u.
-        self._navigatr_scroll_by_key(key)
+        self._scroll_by_key(key)
 
     # -- the folds ------------------------------------------------------------
 

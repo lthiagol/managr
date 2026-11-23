@@ -1833,6 +1833,39 @@ class TestOverlayInputState(unittest.TestCase):
         self.assertIsNone(overlay.input_prompt)
         self.assertIn("1/40", self._screen(overlay))
 
+    def test_the_cursor_sits_after_the_text_typed(self):
+        # The cursor is put by the same text the line is drawn with, so it
+        # lands on the column after the last character typed. Measured on
+        # the screen, not taken from the code: the frame's border is a column
+        # too, and the cursor is 1-based.
+        overlay = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "n"))
+        for char in "abc":
+            overlay.handle(overlay_mod.Key("char", char))
+        out = io.StringIO()
+        overlay.out = out
+        overlay.render()
+        raw = out.getvalue()
+        screen = ANSI.sub("", raw).split("\r\n")
+        row = next(index for index, line in enumerate(screen) if "abc" in line)
+        line = screen[row]
+        column = display_width(line[: line.index("abc") + 3]) + 1
+        moves = re.findall(r"\x1b\[(\d+);(\d+)H", raw)
+        self.assertTrue(moves, "the cursor was not put on the typing line")
+        self.assertEqual(
+            (int(moves[-1][0]), int(moves[-1][1])),
+            (row + 1, column),
+            "the cursor is not after the text typed: %r" % line,
+        )
+
+    def test_the_input_hint_names_only_keys_that_work(self):
+        # Enter confirms (`_handle_input`); "end" does nothing.
+        overlay = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "n"))
+        screen = self._screen(overlay)
+        self.assertIn("enter to confirm", screen)
+        self.assertNotIn("end to confirm", screen)
+
 
 class TestOverlayLayout(unittest.TestCase):
     """The rows line up, and no line is as wide as the terminal.
@@ -5085,6 +5118,58 @@ class TestNavigatrFooter(NavigatrTestCase):
             self.assertNotIn(
                 "...", footer, "the footer was cut at %d columns" % columns
             )
+
+
+class TestNavigatrFitsTheWindow(NavigatrTestCase):
+    """The cursor's row is drawn at every height the budget allows.
+
+    The detail region is drawn only when the budget left it room. A region
+    drawn over rows the budget had given to the list pushed the body past
+    the bottom border, and the cursor's row went with it.
+    """
+
+    def _session(self, count):
+        return {
+            "workspace.list": {
+                "workspaces": [
+                    {
+                        "workspace_id": "w%d" % index,
+                        "label": "space-%d" % index,
+                        "focused": index == 0,
+                    }
+                    for index in range(count)
+                ]
+            },
+            "tab.list": {"tabs": []},
+            "pane.list": {"panes": []},
+            "agent.list": {"agents": []},
+        }
+
+    def test_the_cursor_row_is_drawn_at_every_height_the_budget_allows(self):
+        # The name alone is not enough: the detail region shows the path of
+        # the row under the cursor, so the name is on the screen even when
+        # the row is cut. The cursor's marker is what says the row is drawn.
+        for rows in range(8, 12):
+            overlay, _ = self._overlay(self._session(8), rows=rows)
+            self._open(overlay)
+            overlay.navigatr.cursor = 7
+            lines = self._lines(overlay)
+            self.assertTrue(
+                any(">" in line and "space-7" in line for line in lines),
+                "the cursor's row is not on a %d row screen: %r" % (rows, lines),
+            )
+
+
+class TestTheOverlayTrustsNoOutsideText(unittest.TestCase):
+    """Text from outside the plugin has its escape sequences stripped."""
+
+    def test_the_custom_error_has_no_escape_sequences(self):
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        overlay = overlay_mod.Overlay(tree, actions_mod.Context(None))
+        overlay.custom_error = "failed \x1b[2J here"
+        joined = "".join(overlay._custom_lines(60, []))
+        self.assertNotIn("\x1b[2J", joined, "an error cleared the screen")
+        self.assertIn("failed", joined)
 
 
 class TestTheNavigatrEntry(unittest.TestCase):
