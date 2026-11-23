@@ -3,10 +3,19 @@
 Open items, roughly in order of value. The reasons behind what exists are in
 [design.md](design.md).
 
+## Open now
+
+- **Confirm the agents icon renders** (U+F0C0, the `agents` and `agent` glyphs
+  in `src/managr/data/icons.toml`).
+- **Confirm the marketplace lists the plugin**, about 30 minutes after the
+  `herdr-plugin` topic was added.
+- **Run `make check` on Python 3.9** (macOS `/usr/bin/python3`). It has never
+  run here; this machine has 3.13 only.
+- **Remove the last `v2` names:** a docstring in `tests/test_layers.py`, a
+  comment in `src/managr/client.py`, and the request-id prefix `v2-` there.
+
 ## Ship
 
-- **A public GitHub repo with the `herdr-plugin` topic.** That lists it in
-  Herdr's marketplace (indexed automatically, about 30 minutes).
 - **CI on Python 3.9 and 3.13, Linux and macOS.** 3.9 has no `tomllib`, so it
   is the interpreter that exercises the fallback parser.
 
