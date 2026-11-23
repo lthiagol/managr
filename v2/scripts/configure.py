@@ -45,6 +45,14 @@ import re
 import subprocess
 import sys
 
+# The plugin's own library owns the answer to "where is Herdr's config": the
+# config path is the one the plugin and Herdr both read, so it is asked of
+# keymap and not worked out again here. Put on the path at import time, not
+# only in write_config, because every command needs the path.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "src"))
+from managr import keymap  # noqa: E402
+
 BACKUP_SUFFIX = ".managr.bak"
 
 # The trigger key.
@@ -140,7 +148,8 @@ KEY_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*?)\s*$")
 
 
 def config_path():
-    return os.environ.get("HERDR_CONFIG_PATH") or os.path.expanduser("~/.config/herdr/config.toml")
+    """The file Herdr reads its config from: HERDR_CONFIG_PATH, then XDG, then ~/.config."""
+    return keymap.user_config_path()
 
 
 def legacy_launcher_path():
@@ -166,15 +175,10 @@ def legacy_launcher_path():
         except (OSError, subprocess.SubprocessError):
             config_dir = None
     if not config_dir:
-        config_dir = os.path.join(
-            os.path.expanduser("~/.config/herdr/plugins/config"), PLUGIN_ID
-        )
+        # Under Herdr's config dir, so an XDG user is looked in the same place
+        # as the config itself.
+        config_dir = os.path.join(keymap.config_dir(), "plugins", "config", PLUGIN_ID)
     return os.path.join(config_dir, LEGACY_COMMAND)
-
-
-# Kept under its old name too: the tests and the status output use it, and
-# renaming it everywhere would be noise.
-launcher_path = legacy_launcher_path
 
 
 def read_config(path):
@@ -186,8 +190,6 @@ def read_config(path):
 
 def write_config(lines, path):
     text = "\n".join(lines).rstrip("\n") + "\n"
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    sys.path.insert(0, os.path.join(here, "src"))
     try:
         from managr import tomlite
     except Exception:  # noqa: BLE001
@@ -289,7 +291,7 @@ def _field(block, name):
     return None
 
 
-def _is_ours(block):
+def _is_ours(block, launcher):
     """True when a block is a binding this plugin owns.
 
     Three shapes are ours: the current one, which invokes the plugin's `open`
@@ -297,6 +299,9 @@ def _is_ours(block):
     action of a plugin that no longer exists; and the oldest one, which named
     a generated launcher. The old ones are found so that an upgrade replaces
     them instead of leaving the user with two bindings for the same key.
+
+    `launcher` is `legacy_launcher_path()`, passed in: it may ask Herdr for
+    the plugin's config dir, a subprocess, so the caller asks once per run.
     """
     if block["name"] != "keys.command":
         return False
@@ -304,19 +309,21 @@ def _is_ours(block):
     return (
         command == ACTION_ID
         or command in LEGACY_ACTION_IDS
-        or command == legacy_launcher_path()
+        or command == launcher
     )
 
 
-def find_ours(blocks):
+def find_ours(blocks, launcher=None):
     """Our binding, or None."""
+    if launcher is None:
+        launcher = legacy_launcher_path()
     for block in blocks:
-        if _is_ours(block):
+        if _is_ours(block, launcher):
             return block
     return None
 
 
-def find_all_ours(blocks):
+def find_all_ours(blocks, launcher=None):
     """Every binding of ours.
 
     A rename can leave more than one behind: the binding the old id wrote
@@ -324,7 +331,9 @@ def find_all_ours(blocks):
     installer keeps one and drops the rest, and the uninstaller drops them
     all.
     """
-    return [block for block in blocks if _is_ours(block)]
+    if launcher is None:
+        launcher = legacy_launcher_path()
+    return [block for block in blocks if _is_ours(block, launcher)]
 
 
 def _set_field(body, name, value):
@@ -357,7 +366,8 @@ def do_install():
         print("managr: backed up %s -> %s" % (path, backup), file=sys.stderr)
 
     blocks = tables(original)
-    ours = find_ours(blocks)
+    launcher = legacy_launcher_path()
+    ours = find_ours(blocks, launcher)
 
     legacy_removed = _strip_legacy_help(blocks)
     if legacy_removed:
@@ -388,7 +398,7 @@ def do_install():
         # earlier id wrote and the one the current id writes. The one we
         # keep is rewritten above; the others go, or the user has a dead
         # binding and a live one on the same key.
-        extras = [block for block in find_all_ours(blocks) if block is not ours]
+        extras = [block for block in find_all_ours(blocks, launcher) if block is not ours]
         if extras:
             blocks = [
                 block
@@ -433,7 +443,7 @@ def do_uninstall():
         return 0
     original = read_config(path)
     blocks = tables(original)
-    ours = find_all_ours(blocks)
+    ours = find_all_ours(blocks, legacy_launcher_path())
 
     if not ours:
         print("managr: no binding to remove", file=sys.stderr)
@@ -464,7 +474,7 @@ def do_status():
         print("installed: no (no config)")
         return 0
     blocks = tables(read_config(path))
-    ours = find_all_ours(blocks)
+    ours = find_all_ours(blocks, legacy_launcher_path())
     print("installed: %s" % ("yes" if ours else "no"))
     for block in ours:
         # A binding of an earlier id is worth naming: it invokes a plugin

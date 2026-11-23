@@ -3149,6 +3149,7 @@ def main():
     check_plugin_action_id_guard_is_real()
     check_custom_items_guard_is_real()
     check_config_path_guard_is_real_here()
+    check_xdg_config_path_guard_is_real()
     check_accent_config_guard_is_real()
     check_unknown_field_guard_is_real()
     check_explain_count_guard_is_real()
@@ -3182,6 +3183,20 @@ def check_config_path_guard_is_real_here():
         )],
         "test_shared.py",
         "the one answer for the config path",
+    )
+
+
+def check_xdg_config_path_guard_is_real():
+    """Ignore XDG_CONFIG_HOME when the installer looks for the config."""
+    check_revert(
+        "an installer that ignores XDG_CONFIG_HOME fails the configure tests",
+        [(
+            "scripts/configure.py",
+            "    return keymap.user_config_path()\n",
+            '    return os.environ.get("HERDR_CONFIG_PATH") or os.path.expanduser("~/.config/herdr/config.toml")\n',
+        )],
+        "test_configure.py",
+        "the installer's config path under XDG",
     )
 
 

@@ -2,7 +2,7 @@ id = "managr"
 name = "Managr for Herdr"
 version = "0.1.0"
 min_herdr_version = "0.9.0"
-description = "A modal, layered keymap for Herdr. One key opens a tree of layers: navigation, panes, workspaces, tabs."
+description = "A modal, layered keymap for Herdr: layers for navigation, panes, workspaces, tabs, session and your own commands, plus two navigatrs, places and agents."
 platforms = ["linux", "macos"]
 
 # Opening the overlay.

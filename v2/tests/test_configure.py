@@ -13,8 +13,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
@@ -325,6 +326,92 @@ class TestTheManifest(unittest.TestCase):
         # pane's command with the plugin root as the working directory.
         self.assertNotIn("overlay.sh", self.text)
         self.assertNotIn("[[startup]]", self.text)
+
+
+class _Hermetic(unittest.TestCase):
+    """Environment set per test and put back after it.
+
+    `herdr` is never asked for the plugin's config dir: the subprocess is
+    refused, so the fallback path is the one that runs.
+    """
+
+    def setUp(self):
+        self._saved = {}
+        self.addCleanup(self._restore)
+        self._set("HERDR_CONFIG_PATH", None)
+        self._set("HERDR_PLUGIN_CONFIG_DIR", None)
+        refused = mock.patch.object(
+            configure.subprocess, "run", side_effect=OSError("no herdr")
+        )
+        self.run = refused.start()
+        self.addCleanup(refused.stop)
+
+    def _set(self, name, value):
+        if name not in self._saved:
+            self._saved[name] = os.environ.get(name)
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+    def _restore(self):
+        for name, value in self._saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+class TestTheConfigFollowsXDG(_Hermetic):
+    """The mutator writes the file Herdr reads, wherever Herdr reads it from."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.xdg = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.xdg, True)
+        self._set("HOME", self.home)
+        self._set("XDG_CONFIG_HOME", self.xdg)
+
+    def test_install_writes_under_xdg_config_home(self):
+        # Both directories exist, so a mutator that ignores XDG writes into
+        # the HOME one and fails on the assertion, not on a missing directory.
+        home_dir = os.path.join(self.home, ".config", "herdr")
+        xdg_dir = os.path.join(self.xdg, "herdr")
+        os.makedirs(home_dir)
+        os.makedirs(xdg_dir)
+        config = os.path.join(xdg_dir, "config.toml")
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(ORIGINAL)
+
+        self.assertEqual(configure.config_path(), config)
+        self.assertEqual(configure.do_install(), 0)
+
+        with open(config, "r", encoding="utf-8") as handle:
+            self.assertIn('command = "managr.open"', handle.read())
+        self.assertFalse(os.path.exists(os.path.join(home_dir, "config.toml")))
+
+
+class TestTheLauncherIsAskedOnce(_Hermetic):
+    """The launcher path is computed once per run, not once per table."""
+
+    def test_install_asks_for_the_launcher_once(self):
+        # Four `keys.command` tables: the old code asked once per table.
+        extra = "".join(
+            '\n[[keys.command]]\nkey = "prefix+%s"\ntype = "shell"\ncommand = "echo %s"\n'
+            % (letter, letter)
+            for letter in "xyz"
+        )
+        dir_ = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, dir_, True)
+        config = os.path.join(dir_, "config.toml")
+        self._set("HERDR_CONFIG_PATH", config)
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(ORIGINAL + extra)
+
+        self.assertEqual(configure.do_install(), 0)
+        self.assertLessEqual(self.run.call_count, 1)
 
 
 if __name__ == "__main__":
