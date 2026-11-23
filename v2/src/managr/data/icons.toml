@@ -27,7 +27,7 @@ navigatr = ""
 # The agents list is a mode too, and it gets the glyph the agent group
 # uses: a layer and a group of the same thing share a glyph in this file
 # (panes/pane, tabs/tab, spaces/workspace).
-agents = ""
+agents = ""
 
 [tui]
 # The TUI entries of the root, named by the entry's `icon`. Every row in the
