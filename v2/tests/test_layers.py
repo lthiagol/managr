@@ -18,6 +18,7 @@ import sys
 import time
 import unicodedata
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -623,6 +624,130 @@ class TestUserOverride(unittest.TestCase):
         self.assertIn("my own item", descs)
         # And the fetched rows are added to them, not put in their place.
         self.assertIn("Open the layered keymap", descs)
+
+    def test_the_lazygit_key_comes_from_the_user_file(self):
+        self._write('lazygit_key = "x"\n')
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        self.assertEqual(tree.lazygit_key, "x")
+        keys = [item.key for item in tree.root.items]
+        self.assertIn("x", keys)
+        self.assertNotIn("l", keys)
+
+    def test_the_lazygit_key_defaults_to_the_bundled_one(self):
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        self.assertEqual(tree.lazygit_key, "l")
+
+    def test_a_layer_that_takes_the_lazygit_key_keeps_it(self):
+        # The same rule as the agents list and the navigatr: the layer's own
+        # binding wins, and the root does not list a lazygit it cannot reach.
+        self._write('[[layer]]\nid = "mine"\nkey = "l"\ntitle = "my stuff"\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        actions = [item.action for item in tree.root.items]
+        self.assertNotIn(tree_mod.LAZYGIT_ACTION, actions)
+        self.assertEqual(tree.lazygit_key, "")
+        owners = [item.action for item in tree.root.items if item.key == "l"]
+        self.assertEqual(owners, ["layer:mine"])
+        self.assertIn("lazygit", stderr.getvalue())
+        self.assertIn("not reachable", stderr.getvalue())
+
+    def test_a_lazygit_key_that_cannot_be_pressed_is_not_listed(self):
+        self._write('lazygit_key = "ll"\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        actions = [item.action for item in tree.root.items]
+        self.assertNotIn(tree_mod.LAZYGIT_ACTION, actions)
+        self.assertNotIn("ll", [item.key for item in tree.root.items])
+        self.assertIn("cannot be pressed", stderr.getvalue())
+
+    def test_a_lazygit_key_that_is_the_reference_key_is_refused(self):
+        self._write('lazygit_key = "?"\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        owners = [item.action for item in tree.root.items if item.key == "?"]
+        self.assertEqual(owners, ["layer:reference"])
+        self.assertIn("not reachable", stderr.getvalue())
+
+
+class TestLazygitRun(unittest.TestCase):
+    """The lazygit key: lazygit runs in the pane's directory, in the overlay.
+
+    A fake `lazygit` on PATH records the directory it was started in, so
+    the test sees the real working directory of the child, not a guess.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.bin = os.path.join(self.dir, "bin")
+        self.empty = os.path.join(self.dir, "empty")
+        self.pane_dir = os.path.join(self.dir, "project")
+        self.out = os.path.join(self.dir, "lazygit-cwd")
+        for path in (self.bin, self.empty, self.pane_dir):
+            os.mkdir(path)
+        fake = os.path.join(self.bin, "lazygit")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\npwd -P > "$LAZYGIT_OUT"\n')
+        os.chmod(fake, 0o755)
+        patcher = mock.patch.dict(
+            os.environ,
+            {
+                "PATH": self.bin,
+                "LAZYGIT_OUT": self.out,
+                "HERDR_PLUGIN_CONFIG_DIR": self.dir,
+            },
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _overlay(self, cwd=None):
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        context = actions_mod.Context(
+            FakeSession({}), cwd=self.pane_dir if cwd is None else cwd
+        )
+        return overlay_mod.Overlay(tree, context)
+
+    def test_lazygit_runs_in_the_panes_directory(self):
+        overlay = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "l"))
+        with open(self.out, encoding="utf-8") as handle:
+            started_in = handle.read().strip()
+        self.assertEqual(os.path.realpath(started_in), os.path.realpath(self.pane_dir))
+        # The overlay is back, and it says lazygit came back.
+        self.assertTrue(overlay.running)
+        self.assertEqual(overlay.message, "back from lazygit")
+
+    def test_the_users_lazygit_key_runs_lazygit(self):
+        with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
+            handle.write('lazygit_key = "x"\n')
+        overlay = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "x"))
+        self.assertTrue(os.path.exists(self.out), "the user's key did not run lazygit")
+
+    def test_a_missing_lazygit_says_so_and_the_overlay_stays_open(self):
+        overlay = self._overlay()
+        with mock.patch.dict(os.environ, {"PATH": self.empty}):
+            overlay.handle(overlay_mod.Key("char", "l"))
+        self.assertEqual(overlay.message, "lazygit is not installed")
+        self.assertEqual(overlay.message_kind, "err")
+        self.assertTrue(overlay.running)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_pane_without_a_directory_says_so(self):
+        overlay = self._overlay(cwd="")
+        overlay.handle(overlay_mod.Key("char", "l"))
+        self.assertEqual(overlay.message, "no directory for this pane")
+        self.assertEqual(overlay.message_kind, "err")
+        self.assertTrue(overlay.running)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_the_root_footer_names_the_lazygit_key_when_it_fits(self):
+        overlay = self._overlay()
+        self.assertIn("l lazygit", overlay._footer_text(width=80))
+        self.assertNotIn("lazygit", overlay._footer_text(width=30))
 
 
 class TestTheShadowingWarning(unittest.TestCase):

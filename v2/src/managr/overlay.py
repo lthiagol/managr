@@ -41,6 +41,7 @@ would make those actions unreachable.
 import codecs
 import os
 import signal
+import subprocess
 import sys
 
 try:
@@ -548,6 +549,11 @@ class Overlay:
         self._view_first = 0
         self.running = True
         self._stdin = sys.stdin
+        # The terminal's file descriptor and the settings the overlay found
+        # on it, while run() owns it. A child process is given these back.
+        self._cooked = None
+        # Only the overlay owns the terminal, so only it can give it away.
+        self.context.terminal = self._in_terminal
 
     # -- rendering ----------------------------------------------------------
 
@@ -2212,7 +2218,17 @@ class Overlay:
             return "esc clear filter · ⌫ up%s" % reference
         # "/filter" and not "/ filter": the hint has to fit beside the
         # position in the bottom border at the width the popup really has.
-        return "esc close · ⌫ up%s · /filter" % reference
+        base = "esc close · ⌫ up%s · /filter" % reference
+        # The lazygit key goes in when the line has the room for it, and not
+        # otherwise: a footer cut short would name the key without the rest.
+        if self.tree.lazygit_key:
+            wide = "esc close · ⌫ up · %s lazygit%s · /filter" % (
+                self.tree.lazygit_key,
+                reference,
+            )
+            if width is None or table.visible_width(wide) <= width:
+                return wide
+        return base
 
     def _navigatr_footer(self, width=None):
         """The key hints of the navigatr.
@@ -3052,6 +3068,7 @@ class Overlay:
         old = termios.tcgetattr(fd)
         self._install_signal_handlers(fd, old)
         reader = KeyReader(fd)
+        self._cooked = (fd, old)
         try:
             tty.setraw(fd)
             self.render()
@@ -3071,9 +3088,47 @@ class Overlay:
                         break
                     self.render()
         finally:
+            self._cooked = None
             self._restore(fd, old)
             self._clear_screen()
         return 0
+
+    def _in_terminal(self, argv, cwd):
+        """Run a child process on the terminal, and take the terminal back.
+
+        A full-screen program (lazygit) needs the terminal cooked and to
+        itself, and the overlay has it in raw mode. So the settings the
+        overlay found are put back for the child, and raw mode is taken up
+        again when it exits. That is in a `finally`: a child that crashes
+        must not leave the user's keys unechoed or unbuffered.
+
+        The child inherits the terminal as stdin, stdout and stderr, and
+        it is not given its own session: it has to stay on this terminal.
+        """
+        if self._cooked is None:
+            # No terminal under the overlay (a test drives it directly), so
+            # there is nothing to hand over: the child just runs.
+            return subprocess.call(argv, cwd=cwd)
+        fd, old = self._cooked
+        # The child starts on a clear screen, not on the overlay's frame.
+        self._clear_screen()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        # Ctrl-c in a cooked terminal signals the whole foreground group,
+        # the overlay included. The overlay's handler would restore the
+        # terminal and kill it. A no-op handler is replaced by the default
+        # on exec, so the child still gets the default disposition.
+        previous = signal.signal(signal.SIGINT, lambda signum, frame: None)
+        try:
+            return subprocess.call(argv, cwd=cwd)
+        finally:
+            signal.signal(
+                signal.SIGINT,
+                previous if previous is not None else signal.SIG_DFL,
+            )
+            # Keys typed into the child's last moments were the child's; left
+            # in the queue they would reach the overlay as its own keys.
+            termios.tcflush(fd, termios.TCIFLUSH)
+            tty.setraw(fd)
 
     def _install_signal_handlers(self, fd, old):
         """Restore the terminal when a signal kills us.

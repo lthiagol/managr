@@ -35,7 +35,7 @@ KNOWN_LAYER_FIELDS = ("id", "title", "hint", "key")
 KNOWN_ITEM_FIELDS = ("layer", "key", "action", "desc", "keep", "value")
 
 # The settings of the file that are not layers or items.
-KNOWN_SETTINGS = ("reference_key", "navigatr_key", "agents_key")
+KNOWN_SETTINGS = ("reference_key", "navigatr_key", "agents_key", "lazygit_key")
 
 # The action that opens the navigatr.
 #
@@ -55,6 +55,12 @@ NAVIGATR_TITLE = "navigatr"
 # too, and it is listed in the root for the same reason the navigatr is.
 AGENTS_ACTION = "mode:agents"
 AGENTS_TITLE = "agents"
+
+# The action that runs lazygit, and what the root calls it. It is an
+# executor, not a mode: the overlay runs it, and it is listed in the root so
+# the key is discoverable, like the navigatr's.
+LAZYGIT_ACTION = actions_mod.LAZYGIT
+LAZYGIT_TITLE = "lazygit"
 
 # Which layer an action belongs to when generating the flat reference.
 REFERENCE_GROUPS = [
@@ -183,6 +189,9 @@ class Tree:
     navigatr_key: str = ""
     # The key that opens the agents list, from `agents_key`.
     agents_key: str = ""
+    # The key that runs lazygit, from `lazygit_key`. Empty when the root does
+    # not list it: a key nothing lists is a key that does nothing.
+    lazygit_key: str = ""
     # The keymap the tree was built from. The custom layer needs it: the
     # user's own `[[keys.command]]` entries are in it, and they are rows
     # of that layer.
@@ -452,6 +461,7 @@ def build(keymap=None, definition_path=None, labels=None):
             "reference_key": bundled_data.get("reference_key", ""),
             "navigatr_key": bundled_data.get("navigatr_key", ""),
             "agents_key": bundled_data.get("agents_key", ""),
+            "lazygit_key": bundled_data.get("lazygit_key", ""),
         },
         {
             key: value
@@ -461,16 +471,18 @@ def build(keymap=None, definition_path=None, labels=None):
         KNOWN_SETTINGS,
         PLUGIN,
         user_path or bundled_path,
-        truthy_only=("reference_key", "navigatr_key", "agents_key"),
+        truthy_only=("reference_key", "navigatr_key", "agents_key", "lazygit_key"),
         expected={
             "reference_key": str,
             "navigatr_key": str,
             "agents_key": str,
+            "lazygit_key": str,
         },
     )
     reference_key = settings.get("reference_key") or ""
     navigatr_key = settings.get("navigatr_key") or ""
     agents_key = settings.get("agents_key") or ""
+    lazygit_key = settings.get("lazygit_key") or ""
 
     root = Layer(id="root", title="layers", hint="pick a layer")
     for layer_id in order:
@@ -497,6 +509,10 @@ def build(keymap=None, definition_path=None, labels=None):
         root, taken, agents_key, AGENTS_TITLE, AGENTS_ACTION,
         "the agents list", reserved=(reference_key,),
     )
+    lazygit_listed = _mode_entry(
+        root, taken, lazygit_key, LAZYGIT_TITLE, LAZYGIT_ACTION,
+        "lazygit", reserved=(reference_key,),
+    )
     reference_listed = _mode_entry(
         root, taken, reference_key, "all bindings", "layer:reference",
         "the reference view",
@@ -515,6 +531,7 @@ def build(keymap=None, definition_path=None, labels=None):
         reference_key=reference_key if reference_listed else "",
         navigatr_key=navigatr_key or "",
         agents_key=agents_key or "",
+        lazygit_key=lazygit_key if lazygit_listed else "",
         keymap=keymap,
     )
 

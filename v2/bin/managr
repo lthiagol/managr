@@ -142,8 +142,8 @@ def cmd_tree(args):
                 out.write("%s      %-22s %s\n" % (indent, item.desc, item.chord or ""))
                 continue
             mark = " " if item.executable else "~"
-            if item.is_layer or item.is_mode:
-                # The layer and mode keys are the overlay's own, not a
+            if item.is_layer or item.is_mode or item.layer == "root":
+                # The layer, mode and root keys are the overlay's own, not a
                 # Herdr binding, so there is no chord to show.
                 chord = ""
             else:

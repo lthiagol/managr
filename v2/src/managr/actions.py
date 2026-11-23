@@ -396,6 +396,9 @@ class Context:
         # to invoke, or the user's own command. The overlay sets it before it
         # runs an entry, and the executors read what they need from it.
         self.entry = None
+        # Gives the terminal to a child process until it exits, and takes it
+        # back. The overlay sets it: only the overlay owns the terminal.
+        self.terminal = None
 
     def refresh(self):
         """Re-read the focused ids. Focus changes under us after any action."""
@@ -728,6 +731,35 @@ def _run_window_command(action, ctx, value):
     )
 
 
+# The command the lazygit key runs. It is in one place, so it is easy to
+# find and to change.
+LAZYGIT_COMMAND = "lazygit"
+# The name of the action the root lists under the lazygit key.
+LAZYGIT = "run_lazygit"
+
+
+def _run_lazygit(action, ctx, value):
+    """Run lazygit in the pane's directory, in the overlay's own popup.
+
+    The overlay is a popup and a popup is a singleton, so lazygit cannot
+    open a popup of its own: it takes the overlay's terminal instead, and
+    the overlay is drawn again when it quits. The directory is the pane's
+    (`ctx.cwd`), not the plugin's: lazygit shows the repository the user
+    was working in, and the plugin's own directory means nothing to them.
+    """
+    if not ctx.cwd:
+        return Outcome("no directory for this pane", keep_open=True, kind="err")
+    if shutil.which(LAZYGIT_COMMAND) is None:
+        return Outcome("lazygit is not installed", keep_open=True, kind="err")
+    # The overlay gives its terminal to the child. A context without one
+    # (a test that drives the overlay directly) has no terminal to give.
+    terminal = getattr(ctx, "terminal", None)
+    if terminal is None:
+        return Outcome("lazygit needs a terminal", keep_open=True, kind="err")
+    terminal([LAZYGIT_COMMAND], ctx.cwd)
+    return Outcome("back from lazygit", keep_open=True)
+
+
 def _executor(action):
     """The function the overlay runs for this action."""
     if action.runner is not None:
@@ -1015,6 +1047,12 @@ ACTIONS = {
         keep_open=True,
         runner=_run_window_command,
     ),
+    "run_lazygit": Action(
+        LAZYGIT,
+        [],
+        keep_open=True,
+        runner=_run_lazygit,
+    ),
 }
 
 # The names of the actions the custom layer runs. The custom layer's rows
@@ -1029,7 +1067,7 @@ WINDOW_COMMAND = "run_window_command"
 # and a window command. None of them is one of Herdr's own actions -- they
 # are local processes and a plugin invocation -- so they are not part of
 # the public set that `make explain` counts, and they are listed apart.
-INTERNAL_ACTIONS = (PLUGIN_ACTION, SHELL_COMMAND, WINDOW_COMMAND)
+INTERNAL_ACTIONS = (PLUGIN_ACTION, SHELL_COMMAND, WINDOW_COMMAND, LAZYGIT)
 
 # The functions the overlay runs, one per action. They are thin: the method
 # and the parameters come from the declaration above.

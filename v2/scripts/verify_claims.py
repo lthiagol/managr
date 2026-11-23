@@ -2631,6 +2631,31 @@ def check_agents_open_guard_is_real():
     )
 
 
+def check_lazygit_directory_guard_is_real():
+    """Start lazygit in the plugin's directory instead of the pane's.
+
+    lazygit shows the repository the user was working in. The plugin's own
+    directory is a different repository, and the test runs lazygit from a
+    directory that only the pane has.
+    """
+    check_revert(
+        "lazygit started without the pane's directory fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        try:\n"
+            "            return subprocess.call(argv, cwd=cwd)\n"
+            "        finally:\n"
+            "            signal.signal(\n",
+            "        try:\n"
+            "            return subprocess.call(argv, cwd=None)\n"
+            "        finally:\n"
+            "            signal.signal(\n",
+        )],
+        "test_overlay_pty.py",
+        "the directory lazygit is started in",
+    )
+
+
 def check_wide_character_guard_is_real():
     """Under-count a wide character and confirm the layer tests catch it.
 
@@ -3197,6 +3222,7 @@ def main():
     check_agents_key_shadowing_guard_is_real()
     check_agents_numbering_guard_is_real()
     check_agents_open_guard_is_real()
+    check_lazygit_directory_guard_is_real()
     check_wide_character_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()

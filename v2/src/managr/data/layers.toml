@@ -43,6 +43,14 @@ navigatr_key = "j"
 # not listed, and neither is a key of more than one character.
 agents_key = "a"
 
+# The key that runs lazygit in the pane's directory, in the overlay's own
+# popup: lazygit takes the terminal, and the overlay is back when it quits.
+#
+# It is a setting for the same reason, and follows the same rules: a key
+# another entry in the root already has is not listed, and neither is a key
+# of more than one character. Without lazygit installed the key says so.
+lazygit_key = "l"
+
 # -- layers -----------------------------------------------------------------
 
 [[layer]]
