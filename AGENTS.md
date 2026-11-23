@@ -142,7 +142,7 @@ make verify-claims # prove the regression guards are real, by breaking the code
 make api-check     # measure the action map against the running Herdr
 ```
 
-**`make verify-claims` is a background job.** It runs 154 guards; each
+**`make verify-claims` is a background job.** It runs 158 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
 
