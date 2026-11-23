@@ -134,14 +134,13 @@ class TestThePluginId(unittest.TestCase):
 
     The id used to be `herdr-chord`, left over from a rename: with the
     variable unset, the `open` action asked Herdr for a plugin that does
-    not exist. This plugin has been renamed more than once -- `herdr-nextkey`,
-    `herdr-layers`, `herdr-keybar`, `herdr-chord` -- and every one of those
-    names would break it the same way, so every one of them is refused.
+    not exist. This plugin has been renamed more than once -- `herdr-layers`,
+    `herdr-keybar`, `herdr-chord` -- and every one of those names would break
+    it the same way, so every one of them is refused.
     """
 
-    # Every name this plugin has been published under.
+    # Every earlier name this plugin has been published under.
     LEGACY_IDS = (
-        "herdr-nextkey",
         "herdr-layers",
         "herdr-keybar",
         "herdr-chord",

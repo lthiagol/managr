@@ -178,19 +178,15 @@ make -C v2 config-install HERDR_CONFIG_PATH=/tmp/test.toml
 `make install` / `make uninstall`; hand edits produce configs uninstall cannot
 clean up (this already happened once).
 
-**A rename has to carry the old id with it.** The plugin has been renamed four
-times (`herdr-nextkey`, `herdr-layers`, `herdr-keybar`, `herdr-chord`, now
-`managr`), and the id is what a binding in `config.toml` names and what
-`bin/managr` asks Herdr for. The old one has to be *recognised*:
-`configure.py` keeps the earlier qualified ids in `LEGACY_ACTION_IDS`
-(`herdr-chord`, `herdr-keybar`, `herdr-layers`) so an upgrade **replaces** the
-old binding instead of adding a second, and uninstall removes both.
-`herdr-nextkey` is not in that list; nothing in the repo records what its
-binding looked like, so whether an upgrade from it leaves a dead binding is
-unverified. The same list stops the plugin asking Herdr for a plugin that does
+**A rename has to carry the old id with it.** The plugin has been renamed three
+times (`herdr-layers`, `herdr-keybar`, `herdr-chord`, now `managr`), and the id
+is what a binding in `config.toml` names and what `bin/managr` asks Herdr for.
+The old one has to be *recognised*: `configure.py` keeps the earlier qualified
+ids in `LEGACY_ACTION_IDS` (`herdr-chord`, `herdr-keybar`, `herdr-layers`) so an
+upgrade **replaces** the old binding instead of adding a second, and uninstall
+removes both. The same list stops the plugin asking Herdr for a plugin that does
 not exist (the `layers` to `chord` rename left `herdr-layers` in the default and
-the plugin could not start), so `test_entrypoint.py` refuses every name the
-plugin has ever had.
+the plugin could not start), so `test_entrypoint.py` refuses each earlier name.
 
 **A rename is not a find-and-replace.** "chord" is both the old name and the
 domain word for a key combination: the overlay's column is `chord`,

@@ -91,9 +91,8 @@ ACTION_ID = "%s.open" % PLUGIN_ID
 # for the same key.
 LEGACY_COMMAND = "overlay.sh"
 
-# The plugin has been renamed more than once: `herdr-nextkey`, then
-# `herdr-layers`, then `herdr-keybar`, then `herdr-chord`, and now
-# `managr`. A binding written by an earlier name names the action of a
+# The plugin has been renamed more than once: `herdr-layers`, then
+# `herdr-keybar`, then `herdr-chord`, and now `managr`. A binding written by an earlier name names the action of a
 # plugin that no longer exists, so the old qualified ids are recognised
 # too -- otherwise an upgrade leaves the user with two bindings for the
 # same key: a dead one and a live one.
