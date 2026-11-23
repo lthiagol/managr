@@ -24,6 +24,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
+from managr import merge as merge_mod  # noqa: E402
 from managr import table as table_mod  # noqa: E402
 from managr import tomlite  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
@@ -113,7 +114,7 @@ class TestAccentFromHerdrConfig(unittest.TestCase):
         )
         # The warnings are printed once per process, so the counter starts
         # at zero for every test.
-        visuals_mod._WARNED.clear()
+        merge_mod._WARNED.clear()
 
     def _write(self, text):
         with open(self.path, "w", encoding="utf-8") as handle:
@@ -359,7 +360,7 @@ class TestBundledDefaults(unittest.TestCase):
             if previous
             else os.environ.pop("HERDR_PLUGIN_CONFIG_DIR", None)
         )
-        visuals_mod._WARNED.clear()
+        merge_mod._WARNED.clear()
 
     def test_every_bundled_setting_survives_into_the_merged_settings(self):
         # The bundled `visuals.toml` is the single source of truth for the
@@ -400,7 +401,7 @@ class TestUnknownSettings(unittest.TestCase):
         )
         # The warnings are printed once per process, so the counter starts
         # at zero for every test.
-        visuals_mod._WARNED.clear()
+        merge_mod._WARNED.clear()
 
     def _write(self, text):
         with open(os.path.join(self.dir, "visuals.toml"), "w", encoding="utf-8") as handle:

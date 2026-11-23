@@ -32,14 +32,11 @@ setting that did not work.
 """
 
 import os
-import sys
 
 from . import keymap as keymap_mod
 from . import merge as merge_mod
 from . import tomlite
-
-# The name the diagnostics are prefixed with.
-PLUGIN = "managr"
+from .merge import PLUGIN
 
 # The escape sequences the overlay writes.
 RESET = "\x1b[0m"
@@ -179,22 +176,6 @@ KNOWN_ICON_SECTIONS = ("layer", "group", "kind", "marker", "status")
 SETTINGS_FILE = "visuals.toml"
 ICONS_FILE = "icons.toml"
 
-# The warnings are printed once per process: the overlay renders on every
-# keystroke, and a message on every keystroke is noise.
-#
-# The set itself is the merge module's, so there is one place that
-# remembers what has been said -- the merge warnings go through the same
-# one.
-_WARNED = merge_mod._WARNED
-
-
-def _warn_once(key, message):
-    if key in _WARNED:
-        return
-    _WARNED.add(key)
-    sys.stderr.write("managr: %s\n" % message)
-
-
 # -- colour ------------------------------------------------------------------
 
 
@@ -333,12 +314,6 @@ class Palette:
         self.bold = BOLD
         self.dim = DIM
 
-    def background(self):
-        """The escape sequence that paints the panel's own background."""
-        if not self.background_rgb:
-            return ""
-        return "\x1b[48;2;%d;%d;%dm" % tuple(self.background_rgb)
-
     def on_selection(self):
         """The escape sequence for text that sits on the selected row.
 
@@ -410,8 +385,8 @@ def bundled_defaults():
             # Our own file, so this is our mistake: say so, because a
             # setting that is read from nowhere looks like a setting that
             # does nothing.
-            _warn_once(
-                "unknown-bundled:%s" % key,
+            merge_mod.warn_once(
+                PLUGIN,
                 "the bundled %s has a setting %r that this plugin does not "
                 "know; ignoring it" % (SETTINGS_FILE, key),
             )
@@ -441,7 +416,6 @@ def load_settings():
             PLUGIN,
             user,
             expected={key: type(value) for key, value in merged.items()},
-            seen=_WARNED,
         )
     return merged
 
@@ -462,7 +436,6 @@ def load_icons():
         user or bundled_path(ICONS_FILE),
         known_names=KNOWN_ICON_SECTIONS,
         what="section",
-        seen=_WARNED,
         values=lambda value: isinstance(value, str),
     )
 
@@ -553,8 +526,8 @@ def resolve_palette(settings=None):
         if contrast(rgb, LIGHT_BACKGROUND) >= MINIMUM_CONTRAST:
             accent, source = rgb, label
             break
-        _warn_once(
-            "accent:%s" % text,
+        merge_mod.warn_once(
+            PLUGIN,
             "the accent %s (%s) cannot be read on a dark or a light background; "
             "refusing it" % (text, label),
         )

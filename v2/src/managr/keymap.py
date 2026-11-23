@@ -177,23 +177,17 @@ def user_config_path() -> str:
 
 
 def config_dir() -> str:
-    """The directory Herdr's config lives in.
+    """The directory Herdr's config lives in, found the way Herdr finds it.
 
-    Herdr's own rule: `$XDG_CONFIG_HOME/herdr` when that is set, and the
-    platform config directory otherwise -- which for Herdr is
-    `~/.config/herdr` on macOS and Linux. `HERDR_CONFIG_PATH` points at
-    the config *file*, so its directory is the config dir when it is set.
+    `HERDR_CONFIG_PATH` names the config *file*, so its directory is the
+    answer when it is set. Otherwise it is `$XDG_CONFIG_HOME/herdr`, and
+    otherwise `~/.config/herdr`.
 
-    One answer, in both plugins: the shared layer-state file is computed
-    from it, and Herdr's own config is read from it. A module that
-    hardcoded `~/.config/herdr/config.toml` while this said
-    `$XDG_CONFIG_HOME/herdr` gave an XDG user two answers, and put the
-    state file somewhere the config was not.
-
-    The path cannot be injected: the status command and the popup binding
-    are both launched by the Herdr server straight from `config.toml`, so
-    neither gets a `HERDR_PLUGIN_*` environment and both have to work the
-    path out for themselves.
+    Two things read this directory: the keymap is read from its
+    `config.toml`, and the installer writes the binding into it. Both have
+    to resolve the path the way Herdr does, or the installer edits a file
+    Herdr never reads. The plugin's own config dir (`HERDR_PLUGIN_CONFIG_DIR`,
+    where `layers.toml` lives) is a different directory and is not this one.
     """
     override = os.environ.get("HERDR_CONFIG_PATH")
     if override:

@@ -426,7 +426,7 @@ def check_layer_key_guard_is_real():
         "dropping a layer's key fails the layer tests",
         [(
             "src/managr/tree.py",
-            "            if layer.has_key:\n"
+            "            if \"key\" in layer.given:\n"
             "                fields[\"key\"] = layer.key\n",
             "            fields[\"key\"] = layer.key\n",
         )],
@@ -477,6 +477,25 @@ def check_reference_key_guard_is_real():
         )],
         "test_layers.py",
         "the reference key",
+    )
+
+
+def check_unlisted_reference_key_guard_is_real():
+    """Keep the reference key when the root does not list it.
+
+    A layer that takes "?" keeps it. A tree that still hands out the key
+    the root does not list sends the press to the reference view, ahead of
+    the layer that owns the key.
+    """
+    check_revert(
+        "a reference key the root does not list still reaches the overlay",
+        [(
+            "src/managr/tree.py",
+            "        reference_key=reference_key if reference_listed else \"\",\n",
+            "        reference_key=reference_key,\n",
+        )],
+        "test_layers.py",
+        "the reference key kept when the root does not list it",
     )
 
 
@@ -1129,10 +1148,10 @@ def check_footer_hint_guard_is_real():
             "        if self.filtering:\n"
             "            # The query is being typed: Escape throws it away, Enter keeps\n"
             "            # it.\n"
-            "            return \"esc clear · enter keep · %s reference\" % reference_key\n"
+            "            return \"esc clear · enter keep%s\" % reference\n"
             "        if self.filter_query:\n"
             "            # A filter is in force: Escape is the key that clears it.\n"
-            "            return \"esc clear filter · ⌫ up · %s reference\" % reference_key\n",
+            "            return \"esc clear filter · ⌫ up%s\" % reference\n",
             "",
         )],
         "test_layers.py",
@@ -1293,7 +1312,7 @@ def check_unknown_setting_guard_is_real():
         [(
             "src/managr/merge.py",
             "        if key not in known:\n"
-            "            unknown_setting(plugin, path, key, seen)\n"
+            "            unknown_setting(plugin, path, key)\n"
             "            continue\n",
             "        if key not in known:\n"
             "            continue\n",
@@ -1456,17 +1475,8 @@ def check_navigatr_listed_guard_is_real():
         "a root that does not list the navigatr fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        else:\n"
-            "            root.items.append(\n"
-            "                Item(\n"
-            "                    key=navigatr_key,\n"
-            "                    desc=NAVIGATR_TITLE,\n"
-            "                    action=NAVIGATR_ACTION,\n"
-            '                    layer="root",\n'
-            "                )\n"
-            "            )\n",
-            "        else:\n"
-            "            pass\n",
+            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\"))\n",
+            "    pass\n",
         )],
         "test_layers.py",
         "the navigatr in the root",
@@ -1483,8 +1493,8 @@ def check_navigatr_shadowing_guard_is_real():
         "a navigatr that takes a layer's key fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        elif navigatr_key in taken or navigatr_key == reference_key:\n",
-            "        elif False:\n",
+            "    if key in taken or key in reserved:\n",
+            "    if False:\n",
         )],
         "test_layers.py",
         "the navigatr's shadowing rule",
@@ -1998,8 +2008,8 @@ def check_navigatr_key_length_guard_is_real():
         "a navigatr key that cannot be pressed fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        if _unpressable(navigatr_key):\n",
-            "        if False:\n",
+            "    if _unpressable(key):\n",
+            "    if False:\n",
         )],
         "test_layers.py",
         "the navigatr key's length",
@@ -2012,8 +2022,8 @@ def check_reference_key_length_guard_is_real():
         "a reference key that cannot be pressed fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        if _unpressable(reference_key):\n",
-            "        if False:\n",
+            "    if _unpressable(key):\n",
+            "    if False:\n",
         )],
         "test_layers.py",
         "the reference key's length",
@@ -2511,15 +2521,8 @@ def check_agents_listed_guard_is_real():
         "a root that does not list the agents list fails the layer tests",
         [(
             "src/managr/tree.py",
-            "            root.items.append(\n"
-            "                Item(\n"
-            "                    key=agents_key,\n"
-            "                    desc=AGENTS_TITLE,\n"
-            "                    action=AGENTS_ACTION,\n"
-            '                    layer="root",\n'
-            "                )\n"
-            "            )\n",
-            "            pass\n",
+            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\"))\n",
+            "    pass\n",
         )],
         "test_layers.py",
         "the agents list in the root",
@@ -2538,8 +2541,8 @@ def check_agents_key_length_guard_is_real():
         "an agents key that cannot be pressed fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        if _unpressable(agents_key):\n",
-            "        if False:\n",
+            "    if _unpressable(key):\n",
+            "    if False:\n",
         )],
         "test_layers.py",
         "the agents key's length",
@@ -2556,8 +2559,8 @@ def check_agents_key_shadowing_guard_is_real():
         "an agents list that takes a key that is taken fails the layer tests",
         [(
             "src/managr/tree.py",
-            "        elif agents_key in taken or agents_key == reference_key:\n",
-            "        elif False:\n",
+            "    if key in taken or key in reserved:\n",
+            "    if False:\n",
         )],
         "test_layers.py",
         "the agents list's shadowing rule",
@@ -3032,6 +3035,7 @@ def main():
     check_custom_reference_guard_is_real()
     check_duplicate_keys_guard_is_real()
     check_reference_key_guard_is_real()
+    check_unlisted_reference_key_guard_is_real()
     check_unreachable_warning_guard_is_real()
     check_live_check_guard_is_real()
     check_anti_wrap_guard_is_real()

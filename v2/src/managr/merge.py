@@ -34,25 +34,21 @@ step.
 
 import sys
 
+# The name the diagnostics are prefixed with.
+PLUGIN = "managr"
+
 # The warnings are printed once each: the overlay renders on every
-# keystroke, and a message on every keystroke is noise. A caller that
-# keeps its own set can pass it in; the default is this one.
+# keystroke, and a message on every keystroke is noise. Every module that
+# warns goes through here, so there is one set of what has been said.
 _WARNED = set()
 
 
-def warn_once(plugin, message, seen=None):
-    """A diagnostic on stderr, once per process.
-
-    `seen` is the set of things already said. It is a parameter so that a
-    module with its own set -- the visuals, which warn about more than
-    merges -- keeps using it.
-    """
-    if seen is None:
-        seen = _WARNED
+def warn_once(plugin, message):
+    """A diagnostic on stderr, once per process."""
     key = (plugin, message)
-    if key in seen:
+    if key in _WARNED:
         return
-    seen.add(key)
+    _WARNED.add(key)
     sys.stderr.write("%s: %s\n" % (plugin, message))
 
 
@@ -69,17 +65,16 @@ def _type_name(kind):
     return kind.__name__
 
 
-def unknown_setting(plugin, path, key, seen=None):
+def unknown_setting(plugin, path, key):
     """The warning for a setting the plugin does not know."""
     warn_once(
         plugin,
         "the setting %r in %s is not one this plugin knows; ignoring it"
         % (key, path),
-        seen,
     )
 
 
-def unknown_field(plugin, path, field, what, name=None, seen=None):
+def unknown_field(plugin, path, field, what, name=None):
     """The warning for a field of an entry the plugin does not know."""
     if name:
         message = "the %s %r in %s has a field %r that this plugin does not " \
@@ -87,10 +82,10 @@ def unknown_field(plugin, path, field, what, name=None, seen=None):
     else:
         message = "a %s in %s has a field %r that this plugin does not know; " \
                   "ignoring it" % (what, path, field)
-    warn_once(plugin, message, seen)
+    warn_once(plugin, message)
 
 
-def merge_settings(base, user, known, plugin, path, truthy_only=(), expected=None, seen=None):
+def merge_settings(base, user, known, plugin, path, truthy_only=(), expected=None):
     """The user's settings over the bundled ones, key by key.
 
     `base` is the bundled settings, `user` the user's file, and `known`
@@ -111,7 +106,7 @@ def merge_settings(base, user, known, plugin, path, truthy_only=(), expected=Non
     merged = dict(base or {})
     for key, value in (user or {}).items():
         if key not in known:
-            unknown_setting(plugin, path, key, seen)
+            unknown_setting(plugin, path, key)
             continue
         if key in truthy_only and not value:
             continue
@@ -122,14 +117,13 @@ def merge_settings(base, user, known, plugin, path, truthy_only=(), expected=Non
                     plugin,
                     "the setting %r in %s should be a %s; ignoring it"
                     % (key, path, _type_name(wanted)),
-                    seen,
                 )
                 continue
         merged[key] = value
     return merged
 
 
-def merge_records(base, user, known_fields, plugin, path, known_names=None, what="entry", seen=None, values=None):
+def merge_records(base, user, known_fields, plugin, path, known_names=None, what="entry", values=None):
     """The user's named entries over the bundled ones, field by field.
 
     `base` and `user` are dicts of name -> dict of fields. An entry the
@@ -151,39 +145,17 @@ def merge_records(base, user, known_fields, plugin, path, known_names=None, what
         merged[name] = dict(fields) if isinstance(fields, dict) else {}
     for name, fields in (user or {}).items():
         if known_names is not None and name not in known_names:
-            unknown_setting(plugin, path, name, seen)
+            unknown_setting(plugin, path, name)
             continue
         if not isinstance(fields, dict):
             continue
         target = merged.setdefault(name, {})
         for field, value in fields.items():
             if known_fields is not None and field not in known_fields:
-                unknown_field(plugin, path, field, what, name, seen)
+                unknown_field(plugin, path, field, what, name)
                 continue
             if values is not None and not values(value):
                 continue
             target[field] = value
     return merged
 
-
-def merge_list(base, user, known_fields, plugin, path, what="entry", seen=None, values=None):
-    """A list the user names replaces the bundled list.
-
-    The fields of each entry are checked the same way: a field the plugin
-    does not know is dropped, with a word about it.
-    """
-    entries = user if user else base
-    merged = []
-    for entry in entries or []:
-        if not isinstance(entry, dict):
-            continue
-        clean = {}
-        for field, value in entry.items():
-            if known_fields is not None and field not in known_fields:
-                unknown_field(plugin, path, field, what, None, seen)
-                continue
-            if values is not None and not values(value):
-                continue
-            clean[field] = value
-        merged.append(clean)
-    return merged

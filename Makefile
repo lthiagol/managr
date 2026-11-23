@@ -12,8 +12,8 @@ PYTHON ?= python3
 PLUGIN_ID ?= managr
 
 .DEFAULT_GOAL := help
-.PHONY: help test check install uninstall status reload clean \
-        tree explain open live-check verify-claims api-check
+.PHONY: help test check lint install uninstall status reload clean \
+        tree explain open live-check live-workspace-check verify-claims api-check
 
 ## help: list targets
 help:
@@ -26,6 +26,10 @@ help:
 ## test: run the test suites (no Herdr server needed)
 test:
 	@$(MAKE) --no-print-directory -C v2 test
+
+## lint: byte-compile everything
+lint:
+	@$(MAKE) --no-print-directory -C v2 lint
 
 ## check: lint + test, on every python
 check:
@@ -58,6 +62,10 @@ open:
 ## live-check: drive the real overlay against the running Herdr
 live-check:
 	@$(MAKE) --no-print-directory -C v2 live-check
+
+## live-workspace-check: the overlay closes itself when the workspace moves
+live-workspace-check:
+	@$(MAKE) --no-print-directory -C v2 live-workspace-check
 
 ## verify-claims: prove the regression guards are real, by breaking the code
 verify-claims:

@@ -336,6 +336,39 @@ class TestUserOverride(unittest.TestCase):
         root_actions = {item.action for item in tree.root.items}
         self.assertIn("layer:panes", root_actions)
 
+    def test_a_redefined_layer_that_sets_only_a_key_keeps_the_bundled_hint(self):
+        # A field the user did not write is not a value of theirs: the
+        # parser's default for it used to overwrite the bundled hint.
+        bundled = tree_mod.build(keymap=fake_keymap(), labels={}).layers["panes"]
+        self.assertTrue(bundled.hint)
+        self._write('[[layer]]\nid = "panes"\nkey = "q"\n')
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        self.assertEqual(tree.layers["panes"].key, "q")
+        self.assertEqual(tree.layers["panes"].hint, bundled.hint)
+
+    def test_a_redefined_layer_that_sets_only_a_key_keeps_the_bundled_title(self):
+        # The bundled title of `nav` is not its id, so an overwrite with the
+        # id would show up as the wrong title.
+        bundled = tree_mod.build(keymap=fake_keymap(), labels={}).layers["nav"]
+        self.assertNotEqual(bundled.title, "nav")
+        self._write('[[layer]]\nid = "nav"\nkey = "n"\n')
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        self.assertEqual(tree.layers["nav"].title, bundled.title)
+
+    def test_a_layer_that_takes_the_reference_key_keeps_it(self):
+        # The same rule as the navigatr and the agents list: the layer's
+        # own binding wins, and the root does not list a second entry
+        # under the same key.
+        self._write('[[layer]]\nid = "mine"\nkey = "?"\ntitle = "my stuff"\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        owners = [item.action for item in tree.root.items if item.key == "?"]
+        self.assertEqual(owners, ["layer:mine"])
+        self.assertNotIn("all bindings", [item.desc for item in tree.root.items])
+        self.assertIn("reference", stderr.getvalue())
+        self.assertIn("not reachable", stderr.getvalue())
+
     def test_the_reference_key_comes_from_the_user_file(self):
         self._write('reference_key = "y"\n')
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
@@ -635,6 +668,13 @@ class TestTheShadowingWarning(unittest.TestCase):
         self.assertIn("not reachable", first, "the shadowing was not reported")
         second = self._build()
         self.assertEqual(second, "", "the warning was printed a second time")
+
+    def test_an_unreachable_layer_is_reported_once(self):
+        # The same as the shadowing warning: the tree is built on every
+        # popup, so a warning about the unreachable items is printed once.
+        self._write('[[item]]\nlayer = "brandnew"\nkey = "z"\naction = "zoom"\n')
+        self.assertIn("unreachable", self._build())
+        self.assertEqual(self._build(), "", "the warning was printed a second time")
 
     def test_another_shadowed_key_is_reported_on_its_own(self):
         # The warning is per key, not per process: a user who moves the
@@ -1065,6 +1105,33 @@ class TestOverlayState(unittest.TestCase):
         self.assertEqual(overlay.layer_id, "root")
         overlay.handle(overlay_mod.Key("char", "y"))
         self.assertEqual(overlay.layer_id, "reference")
+
+    def test_a_layer_that_takes_the_reference_key_is_entered_by_it(self):
+        # The root lists the layer under "?", so "?" has to enter the layer.
+        # The overlay used to test the reference key before the root's own
+        # items, so the reference view won and the layer was unreachable.
+        handle = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
+        with handle:
+            handle.write('reference_key = "?"\n[[layer]]\nid = "mine"\nkey = "?"\ntitle = "my stuff"\n')
+        self.addCleanup(os.unlink, handle.name)
+        with contextlib.redirect_stderr(io.StringIO()):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={}, definition_path=handle.name)
+        overlay = overlay_mod.Overlay(tree, actions_mod.Context(self.FakeClient()))
+        overlay.handle(overlay_mod.Key("char", "?"))
+        self.assertEqual(overlay.layer_id, "mine")
+
+    def test_the_footer_does_not_name_a_reference_key_nothing_serves(self):
+        # The footer is the only place the user reads the keys. With "?"
+        # taken by a layer, "? reference" would promise a view the key
+        # does not open.
+        handle = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
+        with handle:
+            handle.write('reference_key = "?"\n[[layer]]\nid = "mine"\nkey = "?"\ntitle = "my stuff"\n')
+        self.addCleanup(os.unlink, handle.name)
+        with contextlib.redirect_stderr(io.StringIO()):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={}, definition_path=handle.name)
+        overlay = overlay_mod.Overlay(tree, actions_mod.Context(self.FakeClient()))
+        self.assertNotIn("reference", overlay._footer_text())
 
     def test_hint_action_does_not_run(self):
         overlay, client = self._overlay()

@@ -2288,17 +2288,22 @@ class Overlay:
         """
         if self.navigatr is not None:
             return self._navigatr_footer(width)
-        reference_key = self.tree.reference_key or "?"
+        # The reference hint is there only when the root lists the reference
+        # view. A layer that took the key keeps it, and a footer that names a
+        # key that does nothing is worse than none.
+        reference = ""
+        if self.tree.reference_key:
+            reference = " · %s reference" % self.tree.reference_key
         if self.filtering:
             # The query is being typed: Escape throws it away, Enter keeps
             # it.
-            return "esc clear · enter keep · %s reference" % reference_key
+            return "esc clear · enter keep%s" % reference
         if self.filter_query:
             # A filter is in force: Escape is the key that clears it.
-            return "esc clear filter · ⌫ up · %s reference" % reference_key
+            return "esc clear filter · ⌫ up%s" % reference
         # "/filter" and not "/ filter": the hint has to fit beside the
         # position in the bottom border at the width the popup really has.
-        return "esc close · ⌫ up · %s reference · /filter" % reference_key
+        return "esc close · ⌫ up%s · /filter" % reference
 
     def _navigatr_footer(self, width=None):
         """The key hints of the navigatr.
@@ -2551,8 +2556,10 @@ class Overlay:
         pressed = key.char
 
         # The reference view. The key is the one the tree was built with
-        # (layers.toml's `reference_key`), not a constant here.
-        if self.layer_id == "root" and pressed == self.tree.reference_key:
+        # (layers.toml's `reference_key`), not a constant here, and it is
+        # empty when the root does not list the reference view: a layer that
+        # took the key keeps it.
+        if self.layer_id == "root" and self.tree.reference_key and pressed == self.tree.reference_key:
             self._enter("reference")
             return
 

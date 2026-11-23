@@ -20,16 +20,13 @@ sibling table that names its layer:
 """
 
 import os
-import sys
 from dataclasses import dataclass, field
 
 from . import actions as actions_mod
 from . import keymap as keymap_mod
 from . import merge as merge_mod
 from . import tomlite
-
-# The name the diagnostics are prefixed with.
-PLUGIN = "managr"
+from .merge import PLUGIN
 
 # The fields a layer may carry.
 KNOWN_LAYER_FIELDS = ("id", "title", "hint", "key")
@@ -168,10 +165,11 @@ class Layer:
     hint: str = ""
     key: str = ""
     items: list = field(default_factory=list)
-    # Whether `key` was given explicitly. A layer redefined without a key
-    # keeps the built-in one: overwriting it with "" would drop the layer
-    # out of the root, where only layers with a key are listed.
-    has_key: bool = False
+    # The fields the definition file actually wrote. A field it left out
+    # takes a default here, and the default must not be taken for the
+    # user's value: a layer redefined without a key keeps the built-in one,
+    # because overwriting it with "" would drop the layer out of the root.
+    given: frozenset = frozenset()
 
 
 @dataclass
@@ -291,7 +289,7 @@ def _parse(data, keymap, labels):
             title=entry.get("title", layer_id),
             hint=entry.get("hint", ""),
             key=entry.get("key", ""),
-            has_key="key" in entry,
+            given=frozenset(entry) & frozenset(KNOWN_LAYER_FIELDS),
         )
         order.append(layer_id)
 
@@ -345,7 +343,10 @@ def build(keymap=None, definition_path=None, labels=None):
         if os.path.abspath(candidate) != os.path.abspath(bundled_path):
             user_path = candidate
 
-    layers, order, items = _parse(_load_definition(bundled_path), keymap, labels)
+    # The bundled file is read once: it is the layers, and it is the
+    # settings the user's own file is merged over.
+    bundled_data = _load_definition(bundled_path)
+    layers, order, items = _parse(bundled_data, keymap, labels)
 
     # Layers that exist only because an item named them. They have no key and
     # no title of their own, so nothing can reach them.
@@ -370,11 +371,18 @@ def build(keymap=None, definition_path=None, labels=None):
         user_fields = {}
         for layer_id in user_order:
             layer = user_layers[layer_id]
-            fields = {"title": layer.title, "hint": layer.hint}
+            # Only the fields you wrote. A default the parser filled in for
+            # a field you left out is not your value, and taking it would
+            # overwrite the bundled title or hint with the layer's id or "".
+            fields = {}
+            if "title" in layer.given:
+                fields["title"] = layer.title
+            if "hint" in layer.given:
+                fields["hint"] = layer.hint
             # Only take the key if you gave one. Overwriting it with ""
             # would drop the layer out of the root, because the root only
             # lists layers that have a key.
-            if layer.has_key:
+            if "key" in layer.given:
                 fields["key"] = layer.key
             user_fields[layer_id] = fields
         merged_fields = merge_mod.merge_records(
@@ -391,7 +399,7 @@ def build(keymap=None, definition_path=None, labels=None):
                     title=fields.get("title", layer_id),
                     hint=fields.get("hint", ""),
                     key=fields.get("key", ""),
-                    has_key="key" in fields,
+                    given=frozenset(fields),
                 )
             else:
                 # A layer you redefine keeps its place in the root but takes
@@ -439,12 +447,11 @@ def build(keymap=None, definition_path=None, labels=None):
     # the popup with a traceback: the key was compared with `len()` and
     # with a set, and neither takes an integer. A setting the user
     # hand-wrote is the most likely setting in the file to be wrong.
-    bundled_settings = _load_definition(bundled_path)
     settings = merge_mod.merge_settings(
         {
-            "reference_key": bundled_settings.get("reference_key", ""),
-            "navigatr_key": bundled_settings.get("navigatr_key", ""),
-            "agents_key": bundled_settings.get("agents_key", ""),
+            "reference_key": bundled_data.get("reference_key", ""),
+            "navigatr_key": bundled_data.get("navigatr_key", ""),
+            "agents_key": bundled_data.get("agents_key", ""),
         },
         {
             key: value
@@ -473,100 +480,27 @@ def build(keymap=None, definition_path=None, labels=None):
                 Item(key=layer.key, desc=layer.title, action="layer:" + layer_id, layer="root")
             )
 
-    # The navigatr is listed in the root, so the key that opens it is
-    # discoverable: a key that does something and is nowhere on the screen
-    # is a key the user cannot find.
+    # The navigatr, the agents list and the reference view are listed in the
+    # root, so the key that opens each is discoverable: a key that does
+    # something and is nowhere on the screen is a key the user cannot find.
     #
-    # The key is the one from the definition file, so a user who wants it
-    # somewhere else moves it there. And a key that a layer already takes
-    # is not listed: the layer's own binding wins, exactly like the
-    # filter's key, and an entry that promised the key would be a promise
-    # the plugin does not keep.
-    #
-    # A key that cannot be pressed is not listed either. The overlay's
-    # keyspace is single characters, so a key of two characters is an
-    # entry that promises a key no keypress could ever reach.
+    # The keys are settings from the definition file, so a user who wants
+    # one somewhere else moves it there. They share one rule, in _mode_entry.
+    # The reference key is reserved against the navigatr and the agents
+    # list: when two of them name the same key, the reference view keeps it.
     taken = set(item.key for item in root.items)
-    if navigatr_key:
-        if _unpressable(navigatr_key):
-            # The key cannot be pressed, so the root must not list it: an
-            # entry that promises a key nobody can type is the same lie
-            # as an entry that promises a key a layer already took.
-            _warn_once(
-                "the navigatr's key %r is more than one character, so it "
-                "cannot be pressed, and the navigatr is not reachable by it"
-                % navigatr_key
-            )
-        elif navigatr_key in taken or navigatr_key == reference_key:
-            # The navigatr is not reachable by that key. Saying so beats
-            # a root that quietly does not have it: the user set the key
-            # and the plugin does not use it.
-            _warn_once(
-                "the navigatr's key %r is taken by another entry "
-                "in the root, so the navigatr is not reachable by it"
-                % navigatr_key
-            )
-        else:
-            root.items.append(
-                Item(
-                    key=navigatr_key,
-                    desc=NAVIGATR_TITLE,
-                    action=NAVIGATR_ACTION,
-                    layer="root",
-                )
-            )
-            # The key is taken now, so the agents list cannot have it.
-            taken.add(navigatr_key)
-
-    # The agents list is the second kind of navigatr, and it follows the
-    # same rules as the navigatr: a key that cannot be pressed is not
-    # listed, and a key another entry in the root already has is not
-    # listed either -- the warning says so, and the root does not promise
-    # a key the plugin does not use.
-    #
-    # It is added after the navigatr's entry, so the navigatr's key is
-    # already in the taken set when this key is checked.
-    if agents_key:
-        if _unpressable(agents_key):
-            _warn_once(
-                "the agents list's key %r is more than one character, so it "
-                "cannot be pressed, and the agents list is not reachable by it"
-                % agents_key
-            )
-        elif agents_key in taken or agents_key == reference_key:
-            _warn_once(
-                "the agents list's key %r is taken by another entry "
-                "in the root, so the agents list is not reachable by it"
-                % agents_key
-            )
-        else:
-            root.items.append(
-                Item(
-                    key=agents_key,
-                    desc=AGENTS_TITLE,
-                    action=AGENTS_ACTION,
-                    layer="root",
-                )
-            )
-
-    if reference_key:
-        if _unpressable(reference_key):
-            # The same rule as the navigatr's key: a key that cannot be
-            # pressed is not listed.
-            _warn_once(
-                "the reference's key %r is more than one character, so it "
-                "cannot be pressed, and the reference view is not "
-                "reachable by it" % reference_key
-            )
-        else:
-            root.items.append(
-                Item(
-                    key=reference_key,
-                    desc="all bindings",
-                    action="layer:reference",
-                    layer="root",
-                )
-            )
+    _mode_entry(
+        root, taken, navigatr_key, NAVIGATR_TITLE, NAVIGATR_ACTION,
+        "the navigatr", reserved=(reference_key,),
+    )
+    _mode_entry(
+        root, taken, agents_key, AGENTS_TITLE, AGENTS_ACTION,
+        "the agents list", reserved=(reference_key,),
+    )
+    reference_listed = _mode_entry(
+        root, taken, reference_key, "all bindings", "layer:reference",
+        "the reference view",
+    )
 
     reference = _build_reference(keymap, labels)
 
@@ -576,11 +510,47 @@ def build(keymap=None, definition_path=None, labels=None):
         layers=layers,
         root=root,
         reference=reference,
-        reference_key=reference_key or "",
+        # A reference key the root does not list is no key: the overlay
+        # would otherwise take it at the root, ahead of the layer that owns it.
+        reference_key=reference_key if reference_listed else "",
         navigatr_key=navigatr_key or "",
         agents_key=agents_key or "",
         keymap=keymap,
     )
+
+
+def _mode_entry(root, taken, key, desc, action, owner, reserved=()):
+    """List a view of the root under its key, when the key can be used.
+
+    The overlay's keyspace is single characters, so a key of two characters
+    is an entry no keypress can reach. A key a layer already has is taken:
+    the layer's own binding wins, and an entry that promised the key would
+    be a promise the plugin does not keep. Either way the entry is not
+    listed, and the warning says so. `reserved` are keys this entry may not
+    take even though nothing lists them yet.
+
+    `taken` is the set of keys the root has, and the key is added to it
+    when it is listed. Returns whether it was listed.
+    """
+    if not key:
+        return False
+    if _unpressable(key):
+        _warn_once(
+            "%s's key %r is more than one character, so it cannot be pressed, "
+            "and %s is not reachable by it" % (owner, key, owner)
+        )
+        return False
+    if key in taken or key in reserved:
+        # Saying so beats a root that quietly does not have it: the user set
+        # the key and the plugin does not use it.
+        _warn_once(
+            "%s's key %r is taken by another entry in the root, so %s is not "
+            "reachable by it" % (owner, key, owner)
+        )
+        return False
+    root.items.append(Item(key=key, desc=desc, action=action, layer="root"))
+    taken.add(key)
+    return True
 
 
 def _warn_unreachable(layers, order, synthetic):
@@ -607,9 +577,8 @@ def _warn_unreachable(layers, order, synthetic):
             reason = "no layer with that id exists"
         else:
             reason = "the layer has no key, so the root cannot reach it"
-        sys.stderr.write(
-            "managr: the items for layer %r are unreachable: %s\n"
-            % (layer_id, reason)
+        _warn_once(
+            "the items for layer %r are unreachable: %s" % (layer_id, reason)
         )
 
 
