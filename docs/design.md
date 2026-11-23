@@ -1,0 +1,473 @@
+# Design: what we decided, and why
+
+Each decision is stated once, with its reason. The bugs that shaped a decision
+are in [lessons.md](lessons.md), the open questions in
+[roadmap.md](roadmap.md), the contributor rules in [AGENTS.md](../AGENTS.md).
+
+Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
+[scroll and filter](#scroll-and-filter) · [the navigatrs](#the-navigatrs) ·
+[folds](#folds) · [rearranging](#rearranging) ·
+[the custom layer](#the-custom-layer) · [the action map](#the-action-map) ·
+[the look and the palette](#the-look-and-the-palette) ·
+[the binding and the trigger](#the-binding-and-the-trigger) ·
+[the lazygit hand-over](#the-lazygit-hand-over)
+
+---
+
+## The overlay and its keyspace
+
+- **A popup, not a bottom split.** A popup is session-modal and simple; a
+  split keeps the layout visible but reflows every pane in the tab twice, on
+  open and on close. `placement` in the manifest is where a split would go.
+- **The overlay owns a private keyspace.** A popup takes every keystroke, so
+  keys inside it never reach Herdr's prefix handler and cannot shadow a
+  binding. That is the difference from which-key.nvim, which intercepts the
+  *real* keymap and must never shadow anything.
+- **Actions are executed, not simulated.** `pane.send_keys` writes into a
+  pane's PTY, downstream of Herdr's key handling, so a plugin cannot fake a
+  prefix press; the plugin calls the socket API instead.
+- **The tree is ours.** Herdr's keyspace is flat (`prefix` plus one chord);
+  ours is shaped the way the work reads, with the Herdr chord shown beside
+  each action so the user learns the real binding.
+- **Beside Herdr's native help, and beside `cowboyvang/herdr-which-key`.** The
+  native panel answers "what is bound", this answers "what do I want to do";
+  which-key is the right drill-down of Herdr's *own* bindings, this is a task
+  tree that executes over the socket. The plugin never touches the native
+  keymap.
+- **Colour works.** A popup is a real terminal (Herdr's status area strips
+  ANSI, so a status-bar hint could never be coloured).
+- **The overlay re-reads its context after every action, and closes when the
+  workspace or the tab changed.** The workspace, tab and pane it was opened on
+  are a snapshot, so an action must name the *current* ones. A popup is a
+  session singleton that holds the keyboard *wherever it was opened*: an
+  overlay left on the old workspace strands the keyboard there and the plugin
+  cannot be opened again. Moving focus between panes does not close it (that
+  is what the navigation layer is for), and neither does a failed action.
+- **The navigatrs are drawn in our own overlay, never in another plugin's
+  popup.** A second popup fails with `ui_busy`. We borrow herdr-navigator's
+  vocabulary (tree markers, agent status glyphs, in `icons.toml`), not its
+  popup.
+- **The root lists the navigatrs and lazygit.** A key that does something and
+  is nowhere on the screen cannot be found. Their keys (`navigatr_key`,
+  `agents_key`, `lazygit_key` in `layers.toml`, like `reference_key`) can be
+  moved by the user.
+- **A key that cannot be pressed is not listed.** The keyspace is single
+  characters (`handle()` compares the typed character), so a two-character
+  key is refused with a word on stderr, once (the tree is built once per
+  popup, and the popup is opened over and over). So is a key a layer already
+  took: the layer's own binding wins, like the filter's key, and the root
+  does not list an entry that would promise it. The reference key follows
+  the same rule.
+
+## Scroll and filter
+
+- **The window scrolls.** Arrows move one row; `pgup`/`pgdn` and
+  `ctrl+d`/`ctrl+u` move half a page. `j` and `k` are *not* scroll keys: they
+  are actions in the panes and navigation layers. `ctrl+u` is not in the
+  decoder's control-key table, so the overlay recognises it instead of
+  changing the decoding. The same keys scroll while the filter is open: a
+  filter that matches thirty rows is still thirty rows.
+- **Rows can be filtered.** `/` opens the filter; the query narrows rows as
+  it is typed, against the description, the key and the chord. `enter` keeps
+  it, `esc` clears it. The filter only hides rows, the keys still run. A
+  group heading goes when its group has nothing left, and is shown once per
+  group, not once per row.
+- **Escape undoes the filter first**, in the layers and in the navigatrs. A
+  filter in force is the last thing the user asked for: `esc` clears it and
+  stays, a second `esc` goes up a level, a third closes at the root. The
+  footer says which one `esc` does now ("esc close" or "esc clear filter").
+- **The row budget comes from the chrome**, not a magic constant: the
+  frame's two borders, the hint, the filter line and the message. It counts
+  the row the cursor ends on too (every line ends with a newline), so a frame
+  that fills the screen does not scroll by one. The render and the scroll
+  share one budget, including the custom layer's own lines.
+- **The bottom border shows the position** (`12/44`) while the list is longer
+  than the window, and nothing when everything fits or while a value is
+  being typed (no list is on screen then).
+
+## The navigatrs
+
+`j` at the root opens the **places navigatr** (spaces, tabs and panes as a
+tree); `a` opens the **agents navigatr** (every agent in one flat list). `esc`
+goes back to the root layer and the overlay stays open. There are two because
+"where am I" and "what needs me" are different questions.
+
+### Shape
+
+- **A mode, not a layer.** A layer maps keys to actions; a navigatr is a list
+  of destinations. So it has its own keys (`enter` jumps, `j`/`k` and the
+  arrows move, `/` filters), its own footer and its own cursor. The two share
+  all of it, and the footer says which keys move the cursor because the
+  footer is the only place the user can read what keys do.
+- **The panel is the window.** The frame is drawn to the popup's full
+  height, so the keys are at the bottom of the *window*, where users look. The
+  space between the list and the keys is the detail region: the path of the
+  row under the cursor (space, tab and the row's own name, in full, because
+  the row is cut to fit) and its directory. The header carries the count on
+  the right (spaces and panes; agents and how many are blocked).
+- **The shape follows Herdr's own navigation surface**: count in the header,
+  status in a column, a band under the selection, path and directory under
+  the list, the agent folded into the pane's row. It is the same answer to the
+  same question.
+- **The agent is folded into the pane that hosts it.** `agent.focus` and
+  `pane.focus` land on the same pane, so an agent row was a second name for
+  one destination. The tree is three levels deep and there are three kinds
+  of row, not four; the pane row carries the agent's name as its description
+  and its status as its status.
+- **A tab is a heading, not a place.** A tab always has a pane and focusing
+  it lands on a pane anyway, so the cursor skips tab rows (a pane to a pane is
+  one key) and `enter` on one says so. The tab row is still drawn, with its
+  counts and status: it is the group label, and "this tab has a blocked
+  agent" is worth reading at a glance. The exception is a tab whose space is
+  gone: it is the only row naming that place, so it is shown.
+- **Rows are composed, not measured into columns.** In a tree the
+  indentation *is* the alignment, so every row has a different width: the
+  branch marker, the kind, the marker of the current row and the name move
+  together, and the content's column varies with the depth (the invariant the
+  tests hold). The aligned table renderer stays for the layers, where the
+  columns should line up.
+- **The two navigatrs have two row shapes.** The tree keeps its markers and
+  kind glyph; the agents list has neither, because every row is an agent and
+  saying so on every row is noise. They share the cursor marker, the number,
+  the anti-wrap rule and the truncation helper.
+- **Dependent elements are dropped, not cut off.** A status cut off at the
+  frame's edge cannot be read. At the width the popup really has (53 columns on
+  an 80-column terminal) a 32-character title leaves no room, so the row is
+  measured first: the status goes first, then the description, and the label
+  is cut last. The number is not one of them (it has its own column).
+
+### How a row is drawn
+
+- **`overlay._fit_row`** decides what fits. A row is a list of *parts*, each
+  with a priority (what is given up first), a place (before the label, after
+  it, or at the right-hand end) and a colour.
+- **`overlay._navigatr_line`** composes a row of the places tree.
+- **`overlay._agent_line`** composes a row of the agents list: the status
+  word in a column, the location at the right.
+- **`table.visible_width`** is the only way to measure anything. A CJK title
+  is one character and two columns.
+
+### What a row says
+
+- **Every row says what is inside it.** A space says how many tabs, panes
+  and agents; a tab how many panes and agents; a pane which agent. The
+  counts are computed from the four lists the plugin already has, not from
+  Herdr's `tab_count` and `pane_count`: rows and counts must agree, and the
+  session can change between two round trips. A count of zero is still said.
+- **The two navigatrs can disagree about the number of agents.** The tree
+  folds in the agent a *pane* reports when `agent.list` lacks it (two round
+  trips apart), so a space can say "1 agent" while the agents list shows
+  none. That is the right way round: a place the user cannot go is worse than
+  a count one too high.
+- **A pane belongs to the tab it names**, wherever that tab lives. A pane
+  whose space and tab disagree is drawn under the tab's space, once, and
+  counted there.
+- **Nothing is dropped.** A tab closed between two calls leaves a loose
+  pane, shown under its space; a space closed between two calls leaves a tab
+  with no space, shown at the top. A row that is not shown is a place the
+  user cannot go. The children of a space are its tabs *and* its loose panes
+  together, so exactly one is the last child.
+- **The kind survives `icons = false`.** The glyphs are the only thing that
+  says a row is a space, a tab or a pane (a tab and a pane have the same
+  markers), so the kind also has a word (`space`, `tab`, `pane`, in
+  `icons.toml`), and the word is drawn when the glyphs are off.
+- **The status is a glyph and a word, and the word goes first.** The glyph
+  alone needs the vocabulary; the word alone needs the eye to read seven
+  characters per row. A narrow row drops the word before the glyph (eight
+  columns against one), and the agent's name is the last thing to lose
+  anything.
+- **The status is a column.** In the tree it is at the right-hand end of the
+  row; in the agents list it is a column after the number. Every status in a
+  list is then in the same place and the colours form a band the eye scans.
+- **Session data is not the user's own file.** Terminal titles are socket
+  data and can hold escape sequences. They are stripped from every channel
+  they reach the terminal by (the label, the description, the path in the
+  detail region, the directory, the server's error and message), and only from
+  those, because the overlay's own colours are applied after.
+
+### The agents list
+
+- **Sorted by attention**: blocked, working, done, idle, unknown (the order of
+  `navigatr.STATUS_CATEGORIES`, not an accident of how they are written).
+  Within a level: the space's label, the tab's label, the agent's name, so
+  the list does not shuffle between renders.
+- **It marks the focused agent**, the way the tree marks the current space,
+  tab and pane: the marker says which one you are on.
+- **It has its own footer.** A flat list has no spaces to fold and nothing to
+  rearrange, so it does not offer those keys.
+
+### Numbers
+
+`1`–`9` aim at the Nth space (agents, in the agents list).
+
+- **A number moves the cursor; it does not jump.** The user sees where they
+  point before `enter` commits, and it cannot land on the wrong space.
+- **Only spaces are numbered** in the tree (a number on every row is noise).
+  In the agents list every row is an agent, so every row is.
+- **The number has a column of its own**, two columns wide, in front of the
+  tree's markers and present whether or not the row has a number. The numbers
+  line up and the names march with the depth. In the agents list the slot
+  keeps the status column from shifting after the ninth agent. The number is
+  never given up: it is the row's identity and the footer promises it.
+- **Numbers follow the filter**: the visible spaces renumber from 1, so a
+  number never points at a hidden space.
+- **A digit typed while the filter is open is query text.** The filter has
+  the keyboard first.
+- **Past nine, only the first nine are numbered.** There is no tenth key.
+- **The footer mentions numbers only when they fit.** It shares its room with
+  the position badge and is told the room it really gets; a hint ending in
+  "..." tells less than none.
+
+### Cursor, filter and data
+
+- **The cursor is clamped every time the rows are asked for.** A filter can
+  shrink the list under it. It is also moved off a heading, to the row below
+  first (a heading is followed by the rows it groups).
+- **The filter keeps the structure.** A space or tab row is shown when a row
+  under it survived: a tree without its headings is a list, and the agents
+  navigatr is the list. The cursor goes to what *matched*.
+- **The data is fetched when the navigatr is opened, not on every render**, so
+  a keystroke costs no round trip. Re-entering fetches again. The four calls
+  are `workspace.list`, `tab.list`, `pane.list` and `agent.list`.
+- **The jump is a socket call on the row under the cursor.** Parameter names
+  were read off the live server: `workspace.focus` takes `workspace_id`,
+  `tab.focus` `tab_id`, `pane.focus` `pane_id`, `agent.focus` `target` (the
+  agent's pane). A wrong name is rejected with `missing field`.
+- **A list call can fail** (socket gone, server busy). The navigatr says so
+  and stays usable, because the user must still be able to leave.
+
+## Folds
+
+`h` folds the space under the cursor, `l` opens it, `H` and `L` fold and open
+every space. A folded space is one row with a `▸`.
+
+- **The navigatr opens folded, except for the space the session is in.** A
+  wall of pane rows is a lot to read past when the user only wants to go
+  elsewhere, and the numbers already solve the jumping. It opens as a list of
+  spaces.
+- **The fold state lives on the overlay, keyed by workspace id**, not in the
+  rows: rows are rebuilt on every open and a fold kept in one would be
+  forgotten. It outlives the navigatr, not the overlay (a new session wants a
+  new view).
+- **A fold is a lens, not a drop.** `build()` keeps "nothing is dropped"; the
+  space's own row stays, the numbers still reach it, its panes are one `l`
+  away. The fold belongs in the view, not in `build()`.
+- **A filter suspends the folds**, because a place the filter cannot reach is
+  a place the user cannot go. Folding while a filter is in force is refused,
+  not swallowed. The folds come back when the filter is cleared.
+- **The cursor follows the fold.** It goes back to the row it was on, or to
+  the space when that row was folded away.
+- **The footer is a ladder** (see the rule in [AGENTS.md](../AGENTS.md)); the
+  fold keys and `r` come first because nobody finds them any other way.
+
+## Rearranging
+
+`r` starts it; `enter` picks the tab or pane under the cursor up and `enter`
+again puts it down on the row under the cursor; `esc` leaves.
+
+- **Tab rows are targets while rearranging**, and only then: a pane is
+  dropped into a tab, and a tab takes another tab's place.
+- **A tab stays in its space.** `tab.move` takes an `insert_index` and
+  nothing else, counted inside the tab's own space (the `tab.moved` event
+  carries "the updated ordered `tabs` list for that workspace"). There is no
+  call across spaces, so the plugin refuses and says why. Emulating it is an
+  open question, see [roadmap.md](roadmap.md).
+- **The index is not the target's index.** `tab.move` puts the tab *before*
+  the tab at that index and counts the moved tab as still in the list, so the
+  index is the target's own, or one more when the moved tab is in front of
+  it. Measured on a live server: in a four-tab space `insert_index = 3`
+  puts a tab third, and the number of tabs puts one last.
+- **A pane goes anywhere.** `pane.move` takes an existing tab (with the split
+  the user chose, `d` toggles it), a new tab in a space, or a new space. The
+  process survives a workspace crossing (Herdr gives the pane a new public id).
+  A pane dropped on a space gets a tab of its own; on a tab it becomes a
+  split.
+- **Herdr's refusals are shown.** A pane already in the target tab, or a zoomed
+  tab, returns `changed: false` with a reason, and the overlay shows the
+  reason: a silent no-op is a failure.
+- **The tree is fetched again after a move, and the context is re-read**: a
+  pane that moved is not where it was, and the overlay closes if its space or
+  tab is gone, like after any action.
+
+## The custom layer
+
+`c` at the root opens it. Its rows are not in `layers.toml`: they are the
+user's `[[keys.command]]` entries and every installed plugin's actions.
+
+- **Rows are fetched when the layer is opened, not on every render**
+  (`plugin.action.list`, `plugin.list` for which plugins are enabled).
+  Re-entering fetches again.
+- **The entries have a key space of their own**: one character each, never the
+  filter's `/` or the reference view's `?`. Scroll, filter, frame and
+  position badge are unchanged.
+- **The pool of keys is finite, and the layer says so.** It is every
+  printable character except space, apostrophe, `/` and `?`: 93. Entries past
+  the end are listed (the filter finds them) but have no key, and the layer
+  counts them: a row that looks runnable and is not is worse than no row.
+- **A qualified plugin action id is split at the right dot.** A plugin id may
+  hold dots (`normalize_identifier`) and an action id may not
+  (`normalize_local_identifier`; the server answers `invalid_plugin_action_id`),
+  so `example.worktree-bootstrap.bootstrap` is plugin
+  `example.worktree-bootstrap`, action `bootstrap`. The whole id is matched
+  against the installed plugins' qualified ids first, as Herdr's own keybind
+  path does; the last dot is the fallback. Rows from `plugin.action.list`
+  already carry the bare id and a plugin id.
+- **A plugin action is started, not awaited.** `plugin.action.invoke`
+  returns when the action's process starts (`status: "running"`; the outcome
+  is in `plugin.log.list`), so the overlay says *started*. An action that
+  opens a popup of its own gets `ui_busy` inside its own process while the
+  invoke succeeds; there is no special case for it, because the invoke cannot
+  answer it.
+- **A `type = "shell"` command runs detached**, as Herdr runs it: through
+  `/bin/sh -lc`, from the focused pane's directory. The overlay sets the six
+  variables Herdr documents (`HERDR_SOCKET_PATH`, `HERDR_BIN_PATH`,
+  `HERDR_ACTIVE_WORKSPACE_ID`, `HERDR_ACTIVE_TAB_ID`, `HERDR_ACTIVE_PANE_ID`,
+  `HERDR_ACTIVE_PANE_CWD`) rather than inheriting them: the overlay is the
+  server's child, not the user's shell.
+- **`popup` and `pane` commands are not attempted.** The overlay *is* the
+  popup (a second fails with `ui_busy`) and no socket method opens a pane and
+  runs a command in it. The row names the key to press in Herdr instead.
+- **Nothing is dropped in silence.** A disabled plugin's action, one for
+  another platform, an empty layer and entries without a key are all said on
+  screen.
+
+## The action map
+
+- **Some actions have no socket method, and the overlay says so.** `help`,
+  `settings`, `goto`, `toggle_sidebar`, `detach`, `copy_mode`, `resize_mode`
+  and `open_notification_target` are Herdr-owned UI surfaces. They are
+  **hint rows** (the chord to press, in Herdr), in `actions.UNREACHABLE`;
+  `make explain` prints the live mapping. When Herdr grows a method, remove the
+  entry and add an executor in the same change.
+- **The API moved under us: do not trust an action list that predates 0.9.**
+  On 0.9.5 `pane.copy_motion`, `pane.copy_search`, `pane.selection.read`,
+  `pane.edit_scrollback` and `pane.clear` exist. The copy ones are
+  *primitives* (they move a cursor and read a selection; none enters the
+  mode), so the `copy_mode` hint row stays, with the reasons beside it.
+- **The action map is data.** Every action is a `Call` (a socket method and
+  its parameters) and the executor is a thin wrapper, so a tool can ask "what
+  would this do?" without doing it. Herdr does not forbid extra request
+  fields, so a call with a wrong parameter name is accepted and ignored.
+- **Two flags per action**: *destructive* (creates or closes something; the
+  probe never runs one) and *safe* (only moves focus or reads; the probe runs
+  these for real). Anything neither is left alone: if unsure, treat it as
+  destructive.
+- **`scripts/api_check.py` checks the map against the server's schema**,
+  nested objects included (a bad field of `pane.move`'s destination is
+  reported as one). It also searches the schema for each hint row, so "there
+  is no socket method" is a measurement. It never closes, creates, splits or
+  starts anything, and puts the focus back.
+- **The 0.9.5 schema is recorded** in `src/managr/data/api-schema.json`, so
+  `tests/test_api_check.py` runs the schema half with no server.
+
+## The look and the palette
+
+- **The accent is the user's own.** The chain is: the plugin's `accent`
+  setting, Herdr's `theme.custom.accent`, `ui.accent`, the plugin's `theme`
+  setting, Herdr's `theme.name`. The rest of the palette derives from it
+  (chords a dimmed variant, hints a muted one), so the overlay reads as one
+  hue.
+- **A refused candidate does not end the chain.** An unreadable accent is
+  skipped (reported once on stderr) because a readable one later is better
+  than the built-in.
+- **The background is unknown, so the accent is checked.** No plugin can ask
+  what the popup is drawn over. An accent that fails 4.5:1 against *both* a
+  dark and a light background is refused; one that works on either is used.
+- **The palette is the theme's.** Herdr's `[theme.custom]` holds the accent,
+  green, red, yellow, panel background and selection background, and the
+  plugin reads all of them. The rest comes from the palette of the running
+  theme, which the plugin ships because Herdr's themes are compiled into its
+  binary. The copies can drift, so `[theme.custom]` wins over them and the
+  plugin's `visuals.toml` wins over both. Dracula's accent is its **purple**
+  `#bd93f8` (measured out of Herdr's own rendering), not its pink.
+- **The settings are the user's.** `visuals.toml` (accent, icons, frame,
+  theme) and `icons.toml` (glyphs) merge over the bundled copies by the merge
+  rule. The defaults are read from the bundled `visuals.toml`, not written
+  out again in code, so the two cannot drift.
+- **The frame is drawn inside the anti-wrap budget.** The box, the
+  breadcrumb in the top border and the hints in the bottom border are part of
+  the line, so content gets two columns less and the right border is in one
+  column on every row. The frame never pads a line that is too wide: that
+  would hide the bug the anti-wrap guard exists to catch.
+- **The glyphs are Nerd Font v3 icons**, one per layer and per reference
+  group, one column wide (`table.char_width` counts the private use area as
+  one: a terminal that cannot draw the glyph shows a box, also one column).
+  `icons = false` turns them off.
+- **Every colour the overlay opens is closed, in one place**
+  (`overlay._paint`). The one exception is a band row (below).
+- **The cursor is hidden while a list is drawn**, shown in the input state and
+  the filter, and put at the end of what the user is typing. Otherwise it is
+  parked on the row after the frame, where it reads as a leftover.
+
+### In the navigatrs
+
+The navigatrs are the one place with colour other than the accent hue.
+
+- **Colour says urgency.** The status is coloured by severity in the theme's
+  own colours: blocked in the error colour, working in the theme's yellow (as
+  Herdr's sidebar draws a busy agent), done in the ok colour, the quiet ones
+  muted. The rest of the row is quiet so the status stands out: counts and
+  location muted (the location a step brighter: a place is worth more than a
+  count), numbers in the dimmed accent, the current row's arrow in the accent.
+- **The three tiers are told apart by colour.** Space in the accent (the
+  section title), tab muted (the group heading), pane plain (the item the user
+  jumps to). Markers and indentation alone made a wall of labels. The kind
+  marker is brighter the deeper the row, so the leaves stand out and the
+  structure recedes.
+- **The selected row is on a band.** The row under the cursor is drawn on a
+  band of the accent, the full panel width, with its text in the panel's
+  background colour (light text on a light band cannot be read). A background
+  is a stronger signal than a colour.
+- **A band row is one run.** The reset that closes a colour closes the
+  background too, so no part of a band row closes its colour: the band is
+  closed once, at the end of the row. That includes the cut of a row that does
+  not fit, and the parts painted inside the row (the kind glyph, the current
+  row's marker).
+
+## The binding and the trigger
+
+- **The binding invokes the plugin's own `open` action.** It is a
+  `type = "plugin_action"` entry. A `[[keys.command]]` popup has no title field
+  (Herdr calls it "popup"), and a `type = "popup"` binding is launched by the
+  server with no `HERDR_PLUGIN_*` environment, so it cannot name a path in
+  the plugin directory (a GitHub-installed plugin lives under a
+  content-hashed path that moves on every update) and needs a generated
+  launcher. A plugin action runs under the plugin runtime, in the plugin root,
+  and opens the plugin's own pane, which has a title and needs no launcher.
+- **The popup's title and size are in the manifest** (`title = "Managr"`,
+  `width`/`height` of 70%), where Herdr reads them. A config binding cannot
+  set a title.
+- **The cost is accepted.** A popup binding once opened the popup in one
+  process and a failure showed in the popup; going through the plugin puts a
+  failure to open in the plugin log. It takes another modal to be open to fail,
+  and the title is worth it. The `open` action is also the route for anyone who
+  would rather have no custom-command binding at all (`make open`).
+- **The trigger is `prefix+space`, a layout decision.** Herdr matches a binding
+  against the *character*. On a "/?" layout `prefix+?` means shift+slash, and
+  on a kitty-protocol terminal that keystroke also matches `prefix+shift+?`,
+  so the two bindings are ambiguous (Herdr's `key_parts_match_combo` accepts
+  the shifted codepoint against either modifier set). `prefix+space` needs no
+  shift, is the same on every layout and leaves the native help on `prefix+?`.
+- **One directory, one install, nothing shared.** The plugin was two
+  plugins until the ambient status-bar hint was dropped; the popup holds
+  everything the bar held. A Herdr plugin is a self-contained directory with
+  its manifest at its root, and sharing code would make one plugin depend on
+  another, which a manifest cannot express: so `keymap.py`, `tomlite.py` and
+  `merge.py` are this plugin's own.
+
+## The lazygit hand-over
+
+`l` at the root runs lazygit. It is the first child the overlay hands the
+terminal to; every other action ran detached or was a socket call.
+
+- **The child gets a cooked terminal.** lazygit is full-screen and needs the
+  terminal to itself, so `_in_terminal` restores the saved settings, clears the
+  screen, runs the child, and takes raw mode up again in a `finally` (a
+  crash cannot leave keys unechoed).
+- **It runs in the directory the overlay was started from**, the pane's
+  directory, not the plugin's.
+- **SIGINT is ignored while the child runs**, so ctrl-c reaches lazygit and does
+  not close the overlay; the default is put back on exit.
+- **Without lazygit on `PATH` the key says so** and the overlay stays open.
+- **A layer's own binding of the key wins**; the root then lists no entry for
+  it (see "a key that cannot be pressed is not listed").

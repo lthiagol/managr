@@ -17,26 +17,13 @@ prefix+space  →  layers
                → press v  →  the pane splits
 ```
 
-## Why this works when hold-to-reveal cannot
+## Why a popup
 
-Herdr has no keybinding API. A plugin cannot declare or claim a key, there is
-no key event to observe, and the keyspace is flat — every binding is `prefix`
-plus exactly one chord. Hold-a-prefix-to-reveal is therefore not buildable.
-
-This sidesteps all three:
-
-**The overlay has a private keyspace.** A popup is session-modal: it takes
-every keystroke, so none of them reach Herdr's prefix handler. `p` and `v`
-inside the overlay are the plugin's, and they cannot shadow a Herdr binding.
-This is the decisive difference from which-key.nvim, which intercepts the
-*real* keymap and therefore must never shadow anything.
-
-**Actions are executed, not simulated.** `pane.send_keys` writes into a pane's
-PTY and Herdr's key handling sits upstream of that, so a plugin cannot fake a
-prefix press. This plugin calls the socket API directly instead.
-
-**The tree is ours.** Herdr's flat prefix map is one narrow column. Ours can
-be shaped the way the work actually reads.
+Herdr has no keybinding API: a plugin cannot claim a key or see one, and its
+keyspace is flat (`prefix` plus one chord). So the plugin is opened explicitly,
+and the popup it opens takes every keystroke: the keys inside it are the
+plugin's own and cannot shadow a Herdr binding. Actions run over the socket API
+rather than by faking key presses.
 
 ## What it can and cannot do
 
@@ -67,35 +54,10 @@ description = "layered keymap"
 
 `make uninstall` restores your config exactly.
 
-### Why the binding goes through the plugin
-
-A `type = "popup"` binding has nowhere to put a title: `[[keys.command]]`
-has no `title` field, so Herdr calls that floating window **"popup"**. The
-plugin's own pane — the one in the manifest — has a title, and that is what
-Herdr puts on the frame, so the window says **"Managr"**.
-
-A `plugin_action` binding is also the simpler route: a popup binding is
-launched by the server with no `HERDR_PLUGIN_*` environment, so it cannot
-name a path inside the plugin directory and needs a generated launcher to
-stand in for one. A plugin action is launched by the plugin runtime, with
-the plugin root as the working directory, so the binding names an action and
-there is no launcher to keep.
-
-The size of the popup is in the manifest, next to the pane entry, where
-Herdr reads it from.
-
-### Why `prefix+space` and not `prefix+?`
-
-Herdr matches a binding against the *character*, not the physical key. On a
-layout where "?" and "/" share a key, `prefix+?` means "shift plus slash" —
-and on a kitty-protocol terminal that same keystroke also matches
-`prefix+shift+?`, so the two bindings become ambiguous.
-
-`prefix+space` needs no shift, is identical on every layout, and leaves
-Herdr's native help panel on `prefix+?` where it belongs. This plugin never
-touches the native keymap.
-
-To use a different key:
+The binding goes through the plugin so the window is titled "Managr" instead
+of "popup". `prefix+space` is used because it needs no shift and is the same on
+every layout, which leaves Herdr's native help on `prefix+?`. To use a
+different key:
 
 ```sh
 make install HERDR_MANAGR_KEY="prefix+/"
@@ -104,7 +66,7 @@ make install HERDR_MANAGR_KEY="prefix+/"
 ### Doing it by hand
 
 ```sh
-herdr plugin link /path/to/v2
+herdr plugin link /path/to/managr/v2   # the plugin is the v2/ directory
 herdr plugin action invoke open --plugin managr   # opens it now
 ```
 
@@ -134,16 +96,10 @@ Actions that are repeatable verbs (moving focus) leave the overlay open.
 One-shots (split, close) close it. Renames and other actions that need a
 value prompt for it inline.
 
-A layer with more rows than the popup has lines scrolls: the bottom border
-says where you are (`12/44`) while the list is longer than the window.
-
-`/` opens the filter, the letters you type narrow the list as you type, and
-`enter` keeps the filter while `esc` clears it. The filter only hides rows —
-the keys still do exactly what they did before. The scroll keys keep
-working while the filter is open, so a long filtered list is still
-reachable. With a filter in force, `esc` clears the filter first and stays
-in the layer; a second `esc` goes back a level. The footer says which of
-the two `esc` will do.
+A layer with more rows than the popup has lines scrolls, and the bottom border
+says where you are (`12/44`). The filter only hides rows: the keys still do what
+they did, and the scroll keys keep working while it is open. With a filter in
+force `esc` clears it first and stays; the footer says which `esc` will do.
 
 ## The two navigatrs
 
@@ -205,10 +161,8 @@ others folded.)
   rearranging is on, the tab rows are targets: a tab is a heading and
   the cursor never stops on one, except when a tab is the thing to aim
   at.
-- The hints at the bottom name the keys that cannot be guessed — `h/l`
-  folds, `H/L` folds them all, `r` rearranges — and the line is a
-  ladder: the widest set that fits in the popup is the one shown, and it
-  is never cut in half.
+- The hints at the bottom name the keys that cannot be guessed, as many as fit
+  in the popup's width.
 
 ### `a` — the agents navigatr
 
@@ -239,64 +193,19 @@ first**: blocked, then working, then done, then idle, then unknown.
   it aims, `enter` selects.
 - `/` filters against the agent's name, its space, its tab and its title.
 
-### How they are built
-
-Both are built from the live session with four socket calls
-(`workspace.list`, `tab.list`, `pane.list`, `agent.list`), made when the
-navigatr is opened — not on every keystroke. Re-entering fetches the session
-again.
-
-They live inside this overlay rather than in another plugin's popup because a
-popup is a singleton in Herdr: only one can be open, and ours already is.
-
 ### The colours
 
-The navigatrs are the one place in the overlay with a colour that is not
-the accent hue. **The status is what the eye should go to** — an agent that
-is blocked wants you now — so it is coloured by severity, in your theme's
-own colours: blocked in red, working in yellow (the way Herdr's own sidebar
-draws a busy agent), done in green, and the quiet ones muted.
-
-The rest of the row is quiet, so the status stands out: the counts and the
-location are muted, the row numbers are dimmed, and the kind marker gets
-brighter the deeper the row is.
-
-The status is a **column**, so every status in a list is in the same place
-and the colours form a band you can scan. In the places tree it is drawn at
-the right-hand end of the row; in the agents list it is a column after the
-number. The row under the cursor is on a **band** of the accent, the
-full width of the panel, with its text in the panel's background colour.
-
-The colours come from **your Herdr theme**: the plugin reads Herdr's own
-`[theme.custom]` colours (the accent, the green, the red, the yellow, the
-panel background) and falls back to the palette of the theme you are
-running. So the overlay is the same hue as the rest of Herdr's chrome
-rather than a stranger in the window. You can override any of it in the
-plugin's own `visuals.toml`.
-
-### The panel is the window
-
-The popup is a window, and the overlay draws its frame to the **full height
-of it** — the breadcrumb at the top, the keys at the bottom of the window,
-and the space between them is the panel's body. The keys used to sit at
-the bottom of the *content*, half way down the window, which is where
-nobody looks for them.
-
-The navigatrs use that space for the selection's details: the path of the
-row under the cursor (in full — the row itself is cut to fit) and the
-directory it is in. The header carries the count, on the right: how many
-spaces and panes, or how many agents and how many of them are blocked.
+The status is what the eye should go to, so it is coloured by severity in your
+Herdr theme's own colours: blocked in red, working in yellow, done in green, the
+quiet ones muted. The row under the cursor is on a band of the accent. The
+colours come from your `[theme.custom]` and from the theme you run; the plugin's
+own `visuals.toml` overrides any of it.
 
 ### The overlay closes itself when the workspace moves
 
-A popup in Herdr is a session singleton: it takes every keystroke *wherever
-it was opened*. So if you switch the workspace from the overlay and it
-stayed open, the keyboard would still be in the old workspace and the plugin
-could not be opened again on the new one.
-
-The overlay re-reads its context after every action and closes itself when
-the workspace or the tab changed. Moving the focus between panes does not
-close it — that is what the navigation layer is for.
+A popup is a session singleton and holds the keyboard where it was opened, so
+the overlay closes when an action changes the workspace or the tab. Moving the
+focus between panes leaves it open.
 
 ## The custom layer
 
@@ -345,11 +254,11 @@ shown is a thing you cannot find.
 
 ## Configure
 
-Copy `src/managr/data/layers.toml` into the plugin config dir and edit
+Copy `v2/src/managr/data/layers.toml` into the plugin config dir and edit
 it:
 
 ```sh
-cp src/managr/data/layers.toml "$(herdr plugin config-dir managr)/layers.toml"
+cp v2/src/managr/data/layers.toml "$(herdr plugin config-dir managr)/layers.toml"
 ```
 
 It is **merged** over the bundled file:
@@ -389,70 +298,13 @@ looked up from your live keymap and shown for reference.
 make help          # every target
 make install       # link + binding + reload
 make uninstall     # restores config.toml exactly
+make status        # a one-screen summary of the install
 make tree          # print the layer tree
 make explain       # executable actions vs hint rows
 make open          # open the overlay right now
-make live-check    # drive the real overlay against the running Herdr
-make api-check     # check the action map against the running Herdr
-make verify-claims # prove the regression guards are real, by breaking the code
-make test          # the test suites, no Herdr server needed
-make check         # lint + test
 ```
 
-## How it is put together
-
-```
-herdr-plugin.toml        2 actions, 1 popup pane (titled "Managr")
-bin/managr               open | overlay | tree | explain
-src/managr/
-  client.py              the socket client
-  actions.py             action -> socket call, and what is not reachable
-  apicheck.py            the action map, checked against Herdr's schema
-  tree.py                the layer tree, merged from bundled + user files
-  navigatr.py           the two navigatrs: the tree of places, the list of agents
-  custom.py              the custom layer: your commands, the plugins' actions
-  table.py               the layout engine: measured columns, visible width
-  overlay.py             the modal TUI
-  visuals.py             the accent, the palette, the glyphs
-  merge.py               the one merge rule for every user-editable file
-  keymap.py, tomlite.py  the keymap engine and a tolerant TOML reader
-  data/layers.toml       the built-in tree
-  data/labels.toml       action -> human label
-  data/visuals.toml      the look: accent, icons, frame, theme
-  data/icons.toml        the Nerd Font glyphs
-  data/api-schema.json   herdr 0.9.5's schema, recorded
-scripts/
-  configure.py           manages the keybinding
-  live_workspace_check.py the overlay closes itself when the workspace moves
-  live_check.py          drives the real overlay against the running Herdr
-  api_check.py           checks the action map against the running Herdr
-  verify_claims.py       breaks the code on purpose, to prove the guards
-tests/                   the test suites, including a real-pty run of the overlay
-```
-
-The suites are discovered, not listed: `make test` globs `tests/test_*.py`,
-so a new file is picked up by the next run.
-
-### The action map is checked against the server
-
-Every action is described by a socket method and the parameters it would
-send, so `scripts/api_check.py` can ask a running server whether the call
-would be accepted -- instead of the map being a pile of hand-written calls
-that were only ever checked against the documentation. It checks every
-method and every parameter against Herdr's schema, runs the actions that only
-move the focus or read the state for real, and searches the schema for a
-method for each hint row. It never closes, creates or splits anything, and
-the focus it moves is put back.
-
-The 0.9.5 schema is recorded in `src/managr/data/api-schema.json`, so
-the check also runs with no server: `tests/test_api_check.py`.
-
-### Why the overlay is a popup, not a bottom split
-
-A popup is session-modal and simple. A bottom split would keep the layout
-visible while you pick, which is more Zellij-like, but opening and closing it
-reflows every pane in the tab twice. The popup is the default; the split is
-the obvious next thing to try.
+Contributors: see [`AGENTS.md`](AGENTS.md).
 
 ## Requirements
 
