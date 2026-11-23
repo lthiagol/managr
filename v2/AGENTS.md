@@ -730,7 +730,7 @@ make live-check    # drive the real overlay against the running Herdr
 make live-workspace-check  # the overlay closes itself when the workspace moves
 make api-check     # check the action map against the running Herdr
 make verify-claims # prove the regression guards are real, by breaking the code
-make test          # 553 tests, no Herdr server needed
+make test          # 554 tests, no Herdr server needed
 make check         # lint + test
 ```
 

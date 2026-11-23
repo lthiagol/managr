@@ -29,14 +29,7 @@ help:
 
 ## test: run the test suites (no Herdr server needed)
 test:
-	@$(PYTHON) tests/test_entrypoint.py
-	@$(PYTHON) tests/test_layers.py
-	@$(PYTHON) tests/test_table.py
-	@$(PYTHON) tests/test_visuals.py
-	@$(PYTHON) tests/test_api_check.py
-	@$(PYTHON) tests/test_shared.py
-	@$(PYTHON) tests/test_configure.py
-	@$(PYTHON) tests/test_overlay_pty.py
+	@for t in tests/test_*.py; do $(PYTHON) $$t || exit 1; done
 
 ## lint: byte-compile everything
 lint:
@@ -49,11 +42,15 @@ check: lint test
 	@echo "=== the system python (3.9 on macOS) ==="
 	@if [ -x /usr/bin/python3 ]; then \
 		echo "  version: $$(/usr/bin/python3 -c 'import sys; print(sys.version.split()[0])')"; \
+		status=0; \
 		for t in tests/test_*.py; do \
-			/usr/bin/python3 $$t 2>&1 | tail -1 | sed "s|^|  $$t: |"; \
+			out=$$(/usr/bin/python3 $$t 2>&1); rc=$$?; \
+			echo "$$out" | tail -1 | sed "s|^|  $$t: |"; \
+			if [ $$rc -ne 0 ]; then status=1; fi; \
 		done; \
+		exit $$status; \
 	else \
-		echo "  (no /usr/bin/python3)"; \
+		echo "  (no /usr/bin/python3: this step is skipped, not passed)"; \
 	fi
 
 ## tree: print the layer tree

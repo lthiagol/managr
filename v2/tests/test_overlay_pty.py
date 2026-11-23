@@ -55,6 +55,19 @@ def tearDownModule():
         shutil.rmtree(_STATE_DIR, ignore_errors=True)
 
 
+def _syscall_of(pid):
+    """The syscall number a process is in, or None (Linux /proc only).
+
+    /proc/<pid>/syscall reads "<number> <args...>" while the process is in a
+    syscall, "-1 <sp> <pc>" when it is not, and "running" when it is on a CPU.
+    A process idle in read(2) and one blocked in write(2) both use no CPU, so
+    idleness cannot tell them apart; the syscall number can.
+    """
+    with open("/proc/%d/syscall" % pid, encoding="utf-8") as handle:
+        first = handle.read().split()[0]
+    return int(first) if first.lstrip("-").isdigit() else None
+
+
 def display_width(text):
     plain = ANSI.sub("", text)
     return sum(
@@ -99,7 +112,7 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
 
 def run_with_keys(keys, timeout=6.0, columns=80, rows=24):
     """Run the driver in a pty, send `keys`, return (output, stderr)."""
-    output, stderr, _slave, _during = _run(
+    output, stderr, _during, _after = _run(
         keys, timeout, columns=columns, rows=rows
     )
     return output, stderr
@@ -130,15 +143,16 @@ def after_scroll(lines, rows):
     return lines
 
 
-def _run(keys, timeout=6.0, keep_slave=False, columns=80, rows=24):
+def _run(keys, timeout=6.0, record_termios=False, columns=80, rows=24):
     """Run the driver in a pty, send `keys`.
 
-    Returns (output, stderr, slave_fd, during).
+    Returns (output, stderr, during, after).
 
-    The slave fd is only returned -- and only kept open -- when
-    `keep_slave` is set. The parent needs it to look at the pty's line
-    discipline after the child exited: that is the only honest way to tell
-    whether the overlay put the terminal back.
+    With `record_termios`, `during` and `after` are the pty's line discipline
+    while the overlay ran and after it exited: that is the only honest way to
+    tell whether the overlay put the terminal back. Both are read here, while
+    the master is still open, because on Linux tcgetattr on the slave fails
+    with EIO once the master is closed. Without it both are None.
     """
     master, slave = pty.openpty()
     # Give the pty a real window size, the way a Herdr popup would have.
@@ -158,12 +172,7 @@ def _run(keys, timeout=6.0, keep_slave=False, columns=80, rows=24):
         stderr=subprocess.PIPE,
         close_fds=True,
     )
-    if keep_slave:
-        # The parent keeps the slave open: the line discipline belongs to
-        # the pty, so this is how the test sees the overlay's raw mode.
-        slave_fd = slave
-    else:
-        slave_fd = None
+    if not record_termios:
         os.close(slave)
 
     output = b""
@@ -171,7 +180,9 @@ def _run(keys, timeout=6.0, keep_slave=False, columns=80, rows=24):
     # Give the overlay a moment to enter raw mode and render.
     time.sleep(0.4)
     during = None
-    if keep_slave:
+    if record_termios:
+        # The parent keeps the slave open: the line discipline belongs to
+        # the pty, so this is how the test sees the overlay's raw mode.
         import termios as termios_mod
 
         during = termios_mod.tcgetattr(slave)
@@ -205,10 +216,16 @@ def _run(keys, timeout=6.0, keep_slave=False, columns=80, rows=24):
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait(timeout=2)
+    after = None
+    if record_termios:
+        import termios as termios_mod
+
+        after = termios_mod.tcgetattr(slave)
+        os.close(slave)
     os.close(master)
     stderr = proc.stderr.read().decode("utf-8", "replace")
     proc.stderr.close()
-    return output.decode("utf-8", "replace"), stderr, slave_fd, during
+    return output.decode("utf-8", "replace"), stderr, during, after
 
 
 class TestOverlayPty(unittest.TestCase):
@@ -257,20 +274,16 @@ class TestOverlayPty(unittest.TestCase):
         # be inspected after the child has exited.
         import termios
 
-        out, err, slave, during = _run([b"\x1b"], keep_slave=True)
-        try:
-            self.assertIn("EXIT=0", err)
-            self.assertFalse(
-                during[3] & termios.ICANON,
-                "the overlay never entered raw mode, so the restore proves nothing",
-            )
-            after = termios.tcgetattr(slave)
-            self.assertTrue(
-                after[3] & termios.ICANON,
-                "the terminal was left in raw mode after the overlay exited",
-            )
-        finally:
-            os.close(slave)
+        out, err, during, after = _run([b"\x1b"], record_termios=True)
+        self.assertIn("EXIT=0", err)
+        self.assertFalse(
+            during[3] & termios.ICANON,
+            "the overlay never entered raw mode, so the restore proves nothing",
+        )
+        self.assertTrue(
+            after[3] & termios.ICANON,
+            "the terminal was left in raw mode after the overlay exited",
+        )
 
     def test_every_line_ends_with_crlf(self):
         # Raw mode clears OPOST, so ONLCR is off and a bare "\n" does not
@@ -650,10 +663,26 @@ surface.run()
             feeder.start()
             time.sleep(1.0)
 
-            queued = struct.unpack(
-                "i", fcntl.ioctl(slave, termios_mod.TIOCOUTQ, b"\0" * 4)
-            )[0]
-            self.assertGreater(queued, 0, "the pty's output queue was empty")
+            if sys.platform.startswith("linux"):
+                # Linux reports the pty's output queue as 0, so the queue
+                # cannot show the overlay is blocked. Ask the kernel which
+                # syscall the overlay is in: idle in read(2) would pass a
+                # CPU-idleness check, and only write(2) proves the block.
+                import platform
+
+                write_number = {"aarch64": 64, "x86_64": 1}.get(platform.machine())
+                if write_number is None:
+                    self.skipTest("no write(2) number known for %s" % platform.machine())
+                self.assertEqual(
+                    _syscall_of(proc.pid),
+                    write_number,
+                    "the overlay is not blocked in write(2)",
+                )
+            else:
+                queued = struct.unpack(
+                    "i", fcntl.ioctl(slave, termios_mod.TIOCOUTQ, b"\0" * 4)
+                )[0]
+                self.assertGreater(queued, 0, "the pty's output queue was empty")
 
             proc.terminate()
             try:

@@ -10,8 +10,10 @@ This runs the entry point as a subprocess, the way Herdr does.
 Run: python3 tests/test_entrypoint.py
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import subprocess
 import sys
@@ -54,6 +56,20 @@ class TestEntryPoint(unittest.TestCase):
         self.assertIn("navigation", result.stdout)
         self.assertIn("panes", result.stdout)
         self.assertNotIn("ModuleNotFoundError", result.stderr)
+
+    def test_tree_separates_each_layer_with_a_blank_line(self):
+        # out.write("") writes nothing, so the layers ran together: each
+        # layer, and the reference view, starts after a blank line.
+        entry = load_entry_point()
+        layers = entry._build_tree().layers
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            entry.cmd_tree(None)
+        blanks = sum(1 for line in buffer.getvalue().splitlines() if not line.strip())
+        self.assertGreaterEqual(
+            blanks, len(layers) + 1,
+            "the layers of `managr tree` run together: %d blank lines" % blanks,
+        )
 
     def test_explain_lists_the_executors(self):
         result = self._run("explain")

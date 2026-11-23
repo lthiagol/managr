@@ -25,11 +25,6 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# The sibling plugin. The two plugins live in one repository and the guards
-# in both of them have to be real, so the checks below break the sibling's
-# code too when it is here.
-V1_ROOT = os.path.join(os.path.dirname(ROOT), "v1")
-
 RESULTS = []
 
 # The escape sequences the overlay writes. The overlay is coloured -- the
@@ -47,10 +42,6 @@ def visible(text):
 def report(name, ok, detail=""):
     RESULTS.append((name, ok, detail))
     print("  %s %s%s" % ("PASS" if ok else "FAIL", name, ("  -- " + detail) if detail else ""))
-
-
-def skip(name, detail):
-    print("  SKIP %s  -- %s" % (name, detail))
 
 
 def run_tests(suite, cwd=None):
@@ -88,19 +79,6 @@ def copy_tree():
     return work
 
 
-def copy_v1_tree():
-    """A scratch copy of the sibling plugin, or None when it is not here."""
-    if not os.path.isdir(os.path.join(V1_ROOT, "src")):
-        return None
-    work = tempfile.mkdtemp(prefix="managr-verify-v1-")
-    ignore = shutil.ignore_patterns("__pycache__")
-    for name in ("src", "tests", "bin", "scripts"):
-        source = os.path.join(V1_ROOT, name)
-        if os.path.isdir(source):
-            shutil.copytree(source, os.path.join(work, name), ignore=ignore)
-    return work
-
-
 def break_code(work, edits):
     """Break the code in a copy. Returns None, or why it could not."""
     for relpath, old, new in edits:
@@ -114,36 +92,31 @@ def break_code(work, edits):
     return None
 
 
-def check_revert(name, edits, suite, description, tree=None):
+def check_revert(name, edits, suite, description):
     """Break the code in a copy and confirm the copied suite catches it.
 
     `edits` is a list of (relative path, old, new). Every one of them has to
     apply: a revert that does not match anything would leave the code
-    untouched, and the suite would pass for the wrong reason.
+    untouched, and the suite would pass for the wrong reason. `description`
+    names what was reverted, and the report says so.
     """
-    work = tree() if tree else copy_tree()
-    if work is None:
-        skip(name, "the sibling plugin is not here")
-        return
+    work = copy_tree()
     try:
         problem = break_code(work, edits)
         if problem is not None:
             report(name, False, problem)
             return
         passed, output = run_tests(suite, cwd=work)
-        report(
-            name,
-            not passed,
-            "the suite failed as it should" if not passed
-            else "the suite still passed, so the guard is fake",
-        )
         if passed:
+            report(name, False, "the suite still passed, so the guard is fake")
             print(output[-2000:])
+        else:
+            report(name, True, "%s: the suite failed as it should" % description)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def drive(keys, timeout=8.0, columns=100, rows=30):
+def drive(keys, columns=100, rows=30):
     """Run the overlay in a pty, send `keys`, return (output, stderr)."""
     driver = r'''
 import os, sys
@@ -2655,57 +2628,6 @@ def check_wide_character_guard_is_real():
     )
 
 
-def check_bar_budget_guard_is_real():
-    """Let the bar exceed its budget again (the sibling plugin)."""
-    check_revert(
-        "a bar that exceeds its budget fails the keymap tests",
-        [(
-            "src/herdrbar/bar.py",
-            "    if display_width(line) > max_width and prefix:\n"
-            "        line = compose(ordered, with_prefix=False)\n"
-            "    if display_width(line) > max_width:\n"
-            "        line = _cut_to_width(line, max_width)\n",
-            "",
-        )],
-        "test_keymap.py",
-        "the bar's width budget",
-        tree=copy_v1_tree,
-    )
-
-
-def check_bar_column_budget_guard_is_real():
-    """Measure the bar in characters instead of columns (the sibling plugin).
-
-    `len()` and the column width coincide only because the marker glyph
-    happens to be one column wide. A two-column marker -- which a user can
-    put in `bar.toml` -- makes the difference visible: the bar then runs
-    over its budget in columns while it fits in characters, and the test
-    that counts columns is the one that says so.
-    """
-    check_revert(
-        "a bar measured in characters fails the keymap tests",
-        [(
-            "src/herdrbar/bar.py",
-            "MARKER = \"\uf11c\"",
-            "MARKER = \"\u65e5\"",
-        ), (
-            "src/herdrbar/bar.py",
-            "    while display_width(line) > max_width and ordered:",
-            "    while len(line) > max_width and ordered:",
-        ), (
-            "src/herdrbar/bar.py",
-            "    if display_width(line) > max_width and prefix:\n"
-            "        line = compose(ordered, with_prefix=False)\n"
-            "    if display_width(line) > max_width:\n"
-            "        line = _cut_to_width(line, max_width)\n",
-            "",
-        )],
-        "test_keymap.py",
-        "the column width budget",
-        tree=copy_v1_tree,
-    )
-
-
 # -- the API completeness pass ----------------------------------------------
 #
 # The action map is data now, so a tool can ask what an action would do
@@ -3208,8 +3130,6 @@ def main():
     check_agents_numbering_guard_is_real()
     check_agents_open_guard_is_real()
     check_wide_character_guard_is_real()
-    check_bar_budget_guard_is_real()
-    check_bar_column_budget_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()
     check_unreachable_guard_is_real()
@@ -3228,9 +3148,6 @@ def main():
     check_overflow_width_guard_is_real()
     check_plugin_action_id_guard_is_real()
     check_custom_items_guard_is_real()
-    check_config_path_guard_is_real()
-    check_unknown_setting_guard_is_real_in_the_bar()
-    check_missing_label_guard_is_real()
     check_config_path_guard_is_real_here()
     check_accent_config_guard_is_real()
     check_unknown_field_guard_is_real()
@@ -3252,67 +3169,6 @@ def main():
 # window, the one answer for the config path, the one merge rule, the
 # published heartbeat, the count in `make explain`, the plugin id, the
 # manifest, the missing-label warning, and the dead code that is gone.
-
-
-def check_config_path_guard_is_real():
-    """Hardcode the config path again (the sibling plugin).
-
-    The config dir honoured XDG_CONFIG_HOME and the config file did not:
-    two answers, and the state file somewhere the config was not.
-    """
-    check_revert(
-        "a hardcoded config path fails the bar tests",
-        [(
-            "src/herdrbar/keymap.py",
-            '    return os.path.join(config_dir(), "config.toml")\n',
-            '    return os.path.expanduser("~/.config/herdr/config.toml")\n',
-        )],
-        "test_bar.py",
-        "the one answer for the config path",
-        tree=copy_v1_tree,
-    )
-
-
-def check_unknown_setting_guard_is_real_in_the_bar():
-    """Ignore an unknown setting in `bar.toml` in silence (the sibling plugin).
-
-    A misspelled setting that is ignored in silence looks exactly like a
-    setting that did not work.
-    """
-    check_revert(
-        "a silently ignored bar setting fails the bar tests",
-        [(
-            "src/herdrbar/merge.py",
-            "        if key not in known:\n"
-            "            unknown_setting(plugin, path, key, seen)\n"
-            "            continue\n",
-            "        if key not in known:\n"
-            "            continue\n",
-        )],
-        "test_bar.py",
-        "the unknown setting warning",
-        tree=copy_v1_tree,
-    )
-
-
-def check_missing_label_guard_is_real():
-    """Silence the missing-label warning again (the sibling plugin).
-
-    The warning is the early signal that a Herdr upgrade added an action
-    the labels do not cover, and a broken user config must not hide it.
-    """
-    check_revert(
-        "a silenced missing label fails the keymap tests",
-        [(
-            "src/herdrbar/keymap.py",
-            '            warnings.append("no label for %r" % action)\n',
-            '            if not warn:\n'
-            '                warnings.append("no label for %r" % action)\n',
-        )],
-        "test_keymap.py",
-        "the missing label warning",
-        tree=copy_v1_tree,
-    )
 
 
 def check_config_path_guard_is_real_here():

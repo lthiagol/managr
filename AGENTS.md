@@ -122,7 +122,7 @@ v2/                   the plugin — the whole of it
     data/             layers.toml, visuals.toml, icons.toml, the 0.9.5 schema
   scripts/            configure, live_check, live_workspace_check,
                       verify_claims, api_check
-  tests/              553 tests in 8 suites, including a real-pty run
+  tests/              554 tests in 8 suites, including a real-pty run
 ```
 
 ### How a row is drawn
