@@ -87,6 +87,7 @@ v2/                   the plugin, the whole of it
     navigatr.py       the two navigatrs: the places tree, the agents list,
                       the folds, and the moves
     custom.py         the user's commands and other plugins' actions
+    tuipopup.py       lazygit, btop, yazi each in a popup of their own
     visuals.py        the theme: the palette, the glyphs, the accent
     merge.py          one merge rule for every user-editable file
     data/             layers.toml, labels.toml, visuals.toml, icons.toml,

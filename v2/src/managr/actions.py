@@ -35,6 +35,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from . import tuipopup
 from .client import HerdrError, HerdrUnavailable
 
 # The actions Herdr has but no socket method exposes, and therefore no
@@ -770,6 +771,10 @@ class Handover:
     argv: tuple
     cwd: str
     title: str
+    # The manifest pane that runs the program in a popup of its own, or "".
+    # With one, the overlay closes and the pane opens; without, the program
+    # replaces the overlay.
+    pane: str = ""
 
 
 def _tui_refusal(ctx):
@@ -809,7 +814,9 @@ def _run_tui(action, ctx, value):
     entry = ctx.entry
     return Outcome(
         "",
-        handover=Handover(tuple(entry.command), ctx.cwd, entry.name),
+        handover=Handover(
+            tuple(entry.command), ctx.cwd, entry.name, tuipopup.pane_for(entry)
+        ),
     )
 
 

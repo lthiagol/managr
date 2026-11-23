@@ -62,6 +62,7 @@ from . import visuals as visuals_mod
 from . import navigatr as navigatr_mod
 from . import custom as custom_mod
 from . import tree as tree_mod
+from . import tuipopup
 from .client import failure
 from .table import truncate
 
@@ -3119,6 +3120,12 @@ class Overlay:
             self._restore(fd, old)
             self._clear_screen()
         if self._handover is not None:
+            if self._handover.pane and tuipopup.spawn_launcher(
+                self._handover.title, self._handover.cwd
+            ):
+                # The popup slot is free once this process ends; the
+                # launcher is waiting for that.
+                return 0
             return self._hand_over(fd, self._handover)
         return 0
 

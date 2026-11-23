@@ -462,15 +462,32 @@ the same program in a split. They are `[[tui]]` entries in `layers.toml`
 (`key`, `name`, `command`, `icon`, `split_key`), and one executor runs all of
 them.
 
-- **The popup key replaces the overlay with the program.** A popup is a
-  session singleton and a second one is refused with `ui_busy`; Herdr has no
-  other floating pane. So the overlay restores the terminal (cooked settings,
-  default SIGINT, a clear screen, pending input flushed), changes to the
-  pane's directory and `os.execvp`s the program. It is the same process, so
-  the popup closes when the program quits and the overlay does not come back:
-  there is nothing left to redraw. The executor only *asks* (an `Outcome`
-  with a `Handover`); the overlay owns the terminal, so `run()` does it
-  after its loop.
+- **Each bundled tool has a popup of its own.** `herdr-plugin.toml` has a
+  `[[panes]]` entry per tool (`tui-lazygit`, `tui-btop`, `tui-yazi`, titled
+  with the tool's name, `bin/managr tui <name>`), because a popup's border
+  title is its pane's `title`. A second popup is refused with `ui_busy`, so
+  the overlay cannot open the pane while it is open: it closes, and a
+  detached `bin/managr launch <name> <dir>` opens it with
+  `plugin.pane.open` (`placement = "popup"`), retrying on `ui_busy` for about
+  five seconds until the overlay's popup is gone. The directory travels in
+  `env` (`MANAGR_START_DIR`), not `cwd`: the pane's command runs from the
+  plugin root and is a relative path. `tui` changes to that directory and
+  `execv`s the tool; a missing tool or directory (or a failed exec) prints
+  the message and waits for a key before exiting 1, because the popup closes
+  with the process; a tool that quit closes it at once. A launch that cannot
+  open the pane posts a `notification.show` and appends a line to
+  `launch.log` in `HERDR_PLUGIN_STATE_DIR` (last 100 lines): the launcher has
+  no terminal. Opening a popup live is not covered by the tests (it takes the
+  keyboard): the manifest, the launcher's call and the overlay's hand-off are.
+- **The in-overlay hand-over is the fallback.** An entry whose command is
+  not the bundled `[<name>]` (the user changed it, or it is a new entry) has
+  no pane, since the pane's command is fixed in the manifest. The same goes
+  when the launcher cannot start. The overlay then restores the terminal
+  (cooked settings, default SIGINT, a clear screen, pending input flushed),
+  changes to the pane's directory and `os.execvp`s the program: the same
+  process, so the popup closes when the program quits. The executor only
+  *asks* (an `Outcome` with a `Handover`); the overlay owns the terminal, so
+  `run()` does it after its loop.
 - **The directory is the pane's** (`ctx.cwd`), not the plugin's. A pane with
   no known directory, or one that no longer exists, is refused.
 - **A missing program is checked first**, on `PATH`, before anything
@@ -479,7 +496,8 @@ them.
 - **Signals are reset for the program.** CPython ignores SIGPIPE and SIGXFSZ
   and an ignored signal survives exec, so `_hand_over` puts both back to the
   default first.
-- **The name is written as the terminal title** (OSC 2) just before the exec,
+- **The name is written as the terminal title** (OSC 2) just before the exec
+  of the fallback,
   without control characters (C0 or C1).
   Herdr parses it (a regular pane reports it as `terminal_title`); that Herdr
   draws it on the *popup's* border is unverified, because a popup has no pane

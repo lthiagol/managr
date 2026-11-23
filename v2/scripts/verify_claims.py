@@ -2631,6 +2631,55 @@ def check_tui_exec_guard_is_real():
     )
 
 
+def check_tui_popup_guards_are_real():
+    """Break what makes a tool's popup its own.
+
+    The overlay has to start the launcher (else the key closes the overlay
+    and nothing opens), and the launcher has to hand the tool the pane's
+    directory (else lazygit shows the plugin's own repository).
+    """
+    check_revert(
+        "an overlay that never starts the launcher fails the pty tests",
+        [(
+            "src/managr/overlay.py",
+            "            if self._handover.pane and tuipopup.spawn_launcher(\n",
+            "            if False and tuipopup.spawn_launcher(\n",
+        )],
+        "test_overlay_pty.py",
+        "the launcher the overlay starts as it closes",
+    )
+    check_revert(
+        "a pane opened without the start directory fails the entry tests",
+        [(
+            "src/managr/tuipopup.py",
+            '        "env": {START_DIR_ENV: cwd},\n',
+            '        "env": {},\n',
+        )],
+        "test_entrypoint.py",
+        "the start directory passed to the tool's popup",
+    )
+    check_revert(
+        "a failed launch that posts nothing fails the entry tests",
+        [(
+            "src/managr/tuipopup.py",
+            '        client.call("notification.show", {"title": message})\n',
+            "        pass\n",
+        )],
+        "test_entrypoint.py",
+        "the notification for a popup that did not open",
+    )
+    check_revert(
+        "a failing tui that exits without waiting for a key fails the entry tests",
+        [(
+            "bin/managr",
+            "                os.read(0, 1)\n",
+            "                pass\n",
+        )],
+        "test_entrypoint.py",
+        "the key a failing tui waits for",
+    )
+
+
 def check_tui_split_guard_is_real():
     """Split downwards instead of to the right.
 
@@ -3235,6 +3284,7 @@ def main():
     check_tui_directory_guard_is_real()
     check_tui_exec_guard_is_real()
     check_tui_split_guard_is_real()
+    check_tui_popup_guards_are_real()
     check_wide_character_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()

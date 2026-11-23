@@ -129,6 +129,290 @@ class TestEntryPoint(unittest.TestCase):
         self.assertNotIn("[[startup]]", manifest)
 
 
+class TestTuiPanes(unittest.TestCase):
+    """Each bundled TUI has a popup of its own, titled with its name."""
+
+    TOOLS = ("lazygit", "btop", "yazi")
+
+    def _panes(self):
+        from managr import tomlite
+
+        with open(os.path.join(ROOT, "herdr-plugin.toml"), "r", encoding="utf-8") as handle:
+            data = tomlite.loads(handle.read())
+        return {pane["id"]: pane for pane in data["panes"]}
+
+    def test_the_manifest_has_one_popup_per_tool_titled_with_its_name(self):
+        from managr import tuipopup
+
+        panes = self._panes()
+        for name in self.TOOLS:
+            pane = panes[tuipopup.PANES[name]]
+            self.assertEqual(pane["title"], name)
+            self.assertEqual(pane["placement"], "popup")
+            self.assertEqual(pane["command"], ["python3", "bin/managr", "tui", name])
+        self.assertEqual(set(tuipopup.PANES), set(self.TOOLS))
+
+    def _tui(self, name, env_extra, path):
+        env = dict(os.environ, PATH=path)
+        env.pop("MANAGR_START_DIR", None)
+        env.update(env_extra)
+        return subprocess.run(
+            [sys.executable, ENTRY, "tui", name],
+            capture_output=True, text=True, cwd=ROOT, env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+    def test_the_tool_runs_in_the_start_directory(self):
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        bindir = os.path.join(base, "bin")
+        start = os.path.join(base, "project")
+        os.mkdir(bindir)
+        os.mkdir(start)
+        fake = os.path.join(bindir, "btop")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\npwd -P > "%s/cwd"\n' % base)
+        os.chmod(fake, 0o755)
+        result = self._tui(
+            "btop", {"MANAGR_START_DIR": start}, bindir + os.pathsep + os.environ["PATH"]
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(base, "cwd"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().strip(), os.path.realpath(start))
+
+    def test_a_missing_tool_says_so_and_exits_1(self):
+        import tempfile
+
+        start = tempfile.gettempdir()
+        result = self._tui("yazi", {"MANAGR_START_DIR": start}, "")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("yazi is not installed", result.stderr)
+
+    def test_without_a_start_directory_it_says_so_and_exits_1(self):
+        result = self._tui("lazygit", {}, os.environ["PATH"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no start directory", result.stderr)
+
+
+class TestTuiFailureWaits(unittest.TestCase):
+    """A failing `tui` holds the popup open until a key, so it can be read."""
+
+    def _spawn(self, name, env):
+        import pty
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(ROOT)
+            os.execve(sys.executable, [sys.executable, ENTRY, "tui", name], env)
+        return pid, fd
+
+    def _read_until(self, fd, text, timeout=5.0):
+        import select
+        import time
+
+        data = b""
+        end = time.time() + timeout
+        while text.encode() not in data and time.time() < end:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(fd, 1024)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                data += chunk
+        return data.decode("utf-8", "replace")
+
+    def _alive(self, pid):
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        return done == 0
+
+    def test_a_missing_tool_waits_for_a_key_then_exits_1(self):
+        import tempfile
+        import time
+
+        env = dict(os.environ, PATH="", MANAGR_START_DIR=tempfile.gettempdir())
+        pid, fd = self._spawn("yazi", env)
+        shown = self._read_until(fd, "press any key")
+        self.assertIn("yazi is not installed", shown)
+        self.assertIn("press any key", shown)
+        time.sleep(0.3)
+        self.assertTrue(self._alive(pid), "it exited before a key was pressed")
+        os.write(fd, b"x")
+        status = None
+        for _ in range(50):
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            self.fail("it did not exit after a key")
+        self.assertEqual(os.WEXITSTATUS(status), 1)
+        os.close(fd)
+
+    def test_a_missing_directory_waits_too(self):
+        import time
+
+        env = dict(os.environ)
+        env.pop("MANAGR_START_DIR", None)
+        pid, fd = self._spawn("lazygit", env)
+        shown = self._read_until(fd, "press any key")
+        self.assertIn("no start directory", shown)
+        time.sleep(0.3)
+        self.assertTrue(self._alive(pid))
+        os.write(fd, b"x")
+        time.sleep(0.5)
+        os.close(fd)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+    def test_a_tool_that_quits_closes_at_once(self):
+        import shutil
+        import tempfile
+        import time
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        fake = os.path.join(base, "btop")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        env = dict(os.environ, PATH=base + os.pathsep + os.environ["PATH"], MANAGR_START_DIR=base)
+        pid, fd = self._spawn("btop", env)
+        for _ in range(50):
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            self.fail("a tool that quit left the popup waiting")
+        os.close(fd)
+        self.assertEqual(os.WEXITSTATUS(status), 0)
+
+
+class TestOpeningTheToolsPane(unittest.TestCase):
+    """The launcher opens the pane once the overlay's popup is gone."""
+
+    class Client:
+        def __init__(self, errors):
+            self.errors = list(errors)
+            self.calls = []
+
+        def call(self, method, params=None):
+            self.calls.append((method, params))
+            if self.errors:
+                raise self.errors.pop(0)
+            return {}
+
+    def test_it_opens_the_named_pane_as_a_popup_with_the_start_directory(self):
+        from managr import tuipopup
+
+        client = self.Client([])
+        self.assertEqual(tuipopup.open_pane(client, "managr", "yazi", "/work", delay=0), "")
+        self.assertEqual(
+            client.calls,
+            [(
+                "plugin.pane.open",
+                {
+                    "plugin_id": "managr",
+                    "entrypoint": "tui-yazi",
+                    "placement": "popup",
+                    "focus": True,
+                    "env": {"MANAGR_START_DIR": "/work"},
+                },
+            )],
+        )
+
+    def test_it_waits_while_the_overlay_still_holds_the_popup(self):
+        from managr import client as client_mod, tuipopup
+
+        busy = client_mod.HerdrError("ui_busy", "busy")
+        client = self.Client([busy, busy])
+        self.assertEqual(tuipopup.open_pane(client, "managr", "btop", "/w", delay=0), "")
+        self.assertEqual(len(client.calls), 3)
+
+    def test_any_other_refusal_is_final(self):
+        from managr import client as client_mod, tuipopup
+
+        client = self.Client([client_mod.HerdrError("not_found", "no such pane")])
+        error = tuipopup.open_pane(client, "managr", "btop", "/w", delay=0)
+        self.assertIn("not_found", error)
+        self.assertEqual(len(client.calls), 1)
+
+    def _failing(self, errors, **kwargs):
+        import shutil
+        import tempfile
+        from unittest import mock
+        from managr import tuipopup
+
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
+        client = self.Client(errors)
+        with mock.patch.dict(os.environ, {"HERDR_PLUGIN_STATE_DIR": state}):
+            opened = tuipopup.launch(client, "managr", "btop", "/w", delay=0, **kwargs)
+        return opened, client, state
+
+    def test_a_refusal_is_posted_as_a_notification_and_logged(self):
+        from managr import client as client_mod
+
+        opened, client, state = self._failing(
+            [client_mod.HerdrError("not_found", "no pane tui-btop")]
+        )
+        self.assertFalse(opened)
+        shown = [p for m, p in client.calls if m == "notification.show"]
+        self.assertEqual(len(shown), 1)
+        self.assertIn("could not open btop", shown[0]["title"])
+        self.assertIn("not_found", shown[0]["title"])
+        with open(os.path.join(state, "launch.log"), encoding="utf-8") as handle:
+            self.assertIn("could not open btop", handle.read())
+
+    def test_a_popup_that_never_frees_up_is_reported_too(self):
+        from managr import client as client_mod
+
+        busy = client_mod.HerdrError("ui_busy", "busy")
+        opened, client, state = self._failing([busy] * 3, attempts=3)
+        self.assertFalse(opened)
+        self.assertEqual(
+            [m for m, _ in client.calls], ["plugin.pane.open"] * 3 + ["notification.show"]
+        )
+        self.assertTrue(os.path.exists(os.path.join(state, "launch.log")))
+
+    def test_a_crash_is_reported_not_swallowed(self):
+        opened, client, _ = self._failing([ValueError("boom")])
+        self.assertFalse(opened)
+        shown = [p for m, p in client.calls if m == "notification.show"]
+        self.assertIn("boom", shown[0]["title"])
+
+    def test_a_success_posts_nothing(self):
+        opened, client, state = self._failing([])
+        self.assertTrue(opened)
+        self.assertEqual([m for m, _ in client.calls], ["plugin.pane.open"])
+        self.assertFalse(os.path.exists(os.path.join(state, "launch.log")))
+
+    def test_the_log_keeps_the_last_hundred_lines(self):
+        from unittest import mock
+        import shutil
+        import tempfile
+        from managr import tuipopup
+
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
+        with mock.patch.dict(os.environ, {"HERDR_PLUGIN_STATE_DIR": state}):
+            for n in range(120):
+                tuipopup.log_failure("line %d" % n)
+        with open(os.path.join(state, "launch.log"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        self.assertEqual(len(lines), 100)
+        self.assertEqual(lines[-1], "line 119")
+
+
 class TestThePluginId(unittest.TestCase):
     """The entry point asks Herdr for the plugin that exists.
 

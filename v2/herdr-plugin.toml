@@ -58,3 +58,32 @@ placement = "popup"
 width = "70%"
 height = "70%"
 command = ["python3", "bin/managr", "overlay"]
+
+# One popup per bundled TUI, so the border says "lazygit", not "Managr".
+# The overlay closes first (a second popup is refused with `ui_busy`) and
+# `bin/managr launch` opens the pane; the start directory arrives in
+# MANAGR_START_DIR, because a pane's command runs from the plugin root.
+
+[[panes]]
+id = "tui-lazygit"
+title = "lazygit"
+placement = "popup"
+width = "70%"
+height = "70%"
+command = ["python3", "bin/managr", "tui", "lazygit"]
+
+[[panes]]
+id = "tui-btop"
+title = "btop"
+placement = "popup"
+width = "70%"
+height = "70%"
+command = ["python3", "bin/managr", "tui", "btop"]
+
+[[panes]]
+id = "tui-yazi"
+title = "yazi"
+placement = "popup"
+width = "70%"
+height = "70%"
+command = ["python3", "bin/managr", "tui", "yazi"]

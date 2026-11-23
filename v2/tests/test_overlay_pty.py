@@ -776,7 +776,8 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
 class TestTuiPty(unittest.TestCase):
     """The TUI keys, end to end, in a real pty.
 
-    The overlay is replaced by the program, so the checks are about what is
+    The launcher is made to fail here, so the keys take the fallback: the
+    overlay is replaced by the program. The checks are about what is
     left: the fake program ran in the pane's directory, on a cooked
     terminal, as the same process (a replaced one, not a child), and the
     overlay never drew another frame or reached its own exit.
@@ -790,7 +791,8 @@ import fcntl, os, sys, termios
 os.setsid()
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 sys.path.insert(0, "__SRCPATH__")
-from managr import keymap as keymap_mod, overlay as overlay_mod, tree as tree_mod, actions as actions_mod
+from managr import keymap as keymap_mod, overlay as overlay_mod, tree as tree_mod, actions as actions_mod, tuipopup
+tuipopup.spawn_launcher = __LAUNCHER__
 
 class FakeClient:
     def call(self, method, params=None):
@@ -847,9 +849,13 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    # The launcher cannot start: the keys fall back to the exec.
+    LAUNCHER = "lambda name, cwd: False"
+
     def _run(self, keys):
         driver = self.DRIVER.replace("__SRCPATH__", os.path.join(ROOT, "src"))
         driver = driver.replace("__CWD__", repr(self.pane_dir))
+        driver = driver.replace("__LAUNCHER__", self.LAUNCHER)
         out, err, _during, _after = _run(keys, driver=driver)
         return out, err
 
@@ -893,6 +899,33 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
             out, err = self._run([b"l", b"\x1b"])
         self.assertIn("lazygit is not installed", ANSI.sub("", out))
         self.assertIn("EXIT=0", err)
+
+
+class TestTuiPopupPty(TestTuiPty):
+    """The same keys when the launcher starts: the popup is the tool's own.
+
+    The overlay does not become the program: it ends with a clean exit and
+    hands the launcher the tool's name and the pane's directory. No program
+    runs in the overlay's process.
+    """
+
+    LAUNCHER = (
+        "lambda name, cwd: (open(os.environ['TUI_OUT'] + '.launch', 'w')"
+        ".write(name + '|' + cwd), True)[1]"
+    )
+
+    def test_each_key_closes_the_overlay_and_asks_for_its_tools_popup(self):
+        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi")):
+            out, err = self._run([key])
+            self.assertEqual(self._read("launch"), "%s|%s" % (name, self.pane_dir))
+            self.assertIn("EXIT=0", err, name)
+            self.assertNotIn("TUI-RAN", out, name)
+            self.assertFalse(os.path.exists(self.out + ".pid"), name)
+
+    # The base class's tests are about the exec, which this path never takes.
+    test_each_key_runs_its_program_in_the_panes_directory_and_managr_is_gone = None
+    test_the_program_gets_a_cooked_terminal_and_the_name_as_its_title = None
+    test_ctrl_c_reaches_the_program = None
 
 
 if __name__ == "__main__":
