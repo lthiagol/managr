@@ -6,9 +6,7 @@ Open items, roughly in order of value. The reasons behind what exists are in
 ## Ship
 
 - **A public GitHub repo with the `herdr-plugin` topic.** That lists it in
-  Herdr's marketplace (indexed automatically, about 30 minutes). First check
-  that Herdr's GitHub install and the index accept a manifest in `v2/`; if they
-  do not, the plugin moves to the repo root.
+  Herdr's marketplace (indexed automatically, about 30 minutes).
 - **CI on Python 3.9 and 3.13, Linux and macOS.** 3.9 has no `tomllib`, so it
   is the interpreter that exercises the fallback parser.
 

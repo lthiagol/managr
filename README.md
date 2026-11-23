@@ -66,7 +66,7 @@ make install HERDR_MANAGR_KEY="prefix+/"
 ### Doing it by hand
 
 ```sh
-herdr plugin link /path/to/managr/v2   # the plugin is the v2/ directory
+herdr plugin link /path/to/managr
 herdr plugin action invoke open --plugin managr   # opens it now
 ```
 
@@ -255,11 +255,11 @@ shown is a thing you cannot find.
 
 ## Configure
 
-Copy `v2/src/managr/data/layers.toml` into the plugin config dir and edit
+Copy `src/managr/data/layers.toml` into the plugin config dir and edit
 it:
 
 ```sh
-cp v2/src/managr/data/layers.toml "$(herdr plugin config-dir managr)/layers.toml"
+cp src/managr/data/layers.toml "$(herdr plugin config-dir managr)/layers.toml"
 ```
 
 It is **merged** over the bundled file:

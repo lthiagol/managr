@@ -1,4 +1,4 @@
-"""Tests for the v2 config mutator (the `[[keys.command]]` binding).
+"""Tests for the config mutator (the `[[keys.command]]` binding).
 
 This edits a file the user cares about, so "does it put their other custom
 commands back exactly" needs a test, not a hope.

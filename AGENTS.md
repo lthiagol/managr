@@ -67,35 +67,33 @@ From Herdr's own docs, not from caution. If any change, re-read them:
 ## The structure
 
 ```
-Makefile              delegates to v2/
+Makefile              every target runs here
 AGENTS.md             this file
 README.md             the user's view
 docs/                 design.md, lessons.md, roadmap.md
-v2/                   the plugin, the whole of it
-  AGENTS.md           a pointer back to this file
-  herdr-plugin.toml   2 actions, 1 popup pane (titled "Managr")
-  bin/managr          open | overlay | tree | explain
-  src/managr/
-    tomlite.py        tolerant TOML subset (macOS python3 is 3.9, no tomllib)
-    keymap.py         the keymap engine: the chords shown beside the actions
-    client.py         the socket client
-    actions.py        action -> socket call, and what is not reachable
-    apicheck.py       the action map, measured against the live schema
-    tree.py           the layer tree, merged from bundled + user files
-    table.py          the layout engine: measured columns, anti-wrap
-    overlay.py        the modal TUI: the render path and the row composers
-    navigatr.py       the two navigatrs: the places tree, the agents list,
-                      the folds, and the moves
-    custom.py         the user's commands and other plugins' actions
-    tuipopup.py       lazygit, btop, yazi each in a popup of their own
-    visuals.py        the theme: the palette, the glyphs, the accent
-    merge.py          one merge rule for every user-editable file
-    data/             layers.toml, labels.toml, visuals.toml, icons.toml,
-                      api-schema.json (the 0.9.5 schema, recorded)
-  scripts/            configure, live_check, live_workspace_check,
-                      verify_claims, api_check
-  tests/              support.py (the shared pty driver and harness) and the
-                      test_*.py suites, including a real-pty run
+herdr-plugin.toml     2 actions, 1 popup pane (titled "Managr")
+bin/managr            open | overlay | tree | explain
+src/managr/
+  tomlite.py        tolerant TOML subset (macOS python3 is 3.9, no tomllib)
+  keymap.py         the keymap engine: the chords shown beside the actions
+  client.py         the socket client
+  actions.py        action -> socket call, and what is not reachable
+  apicheck.py       the action map, measured against the live schema
+  tree.py           the layer tree, merged from bundled + user files
+  table.py          the layout engine: measured columns, anti-wrap
+  overlay.py        the modal TUI: the render path and the row composers
+  navigatr.py       the two navigatrs: the places tree, the agents list,
+                    the folds, and the moves
+  custom.py         the user's commands and other plugins' actions
+  tuipopup.py       lazygit, btop, yazi each in a popup of their own
+  visuals.py        the theme: the palette, the glyphs, the accent
+  merge.py          one merge rule for every user-editable file
+  data/             layers.toml, labels.toml, visuals.toml, icons.toml,
+                    api-schema.json (the 0.9.5 schema, recorded)
+scripts/            configure, live_check, live_workspace_check,
+                    verify_claims, api_check
+tests/              support.py (the shared pty driver and harness) and the
+                    test_*.py suites, including a real-pty run
 ```
 
 How a row is drawn (`_fit_row`, `_navigatr_line`, `_agent_line`) is in
@@ -142,6 +140,11 @@ make verify-claims # prove the regression guards are real, by breaking the code
 make api-check     # measure the action map against the running Herdr
 ```
 
+Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
+`config-uninstall`, `config-status`, `print`, which touch only `config.toml`.
+Each suite is a standalone `tests/test_*.py` script and `make test` runs every
+one, so a new file is picked up.
+
 **`make verify-claims` is a background job.** It runs 158 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
@@ -168,7 +171,7 @@ To test a config change without touching the real one, write only that file
 server). `config-uninstall`, `config-status` and `print` take the same variable:
 
 ```sh
-make -C v2 config-install HERDR_CONFIG_PATH=/tmp/test.toml
+make config-install HERDR_CONFIG_PATH=/tmp/test.toml
 ```
 
 ---
