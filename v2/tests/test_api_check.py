@@ -106,6 +106,8 @@ class FakeClient:
                     {"tab_id": "w1:t3", "label": "three"},
                 ]
             }
+        if method == "pane.split":
+            return {"pane": {"pane_id": "w1:p9"}}
         if method == "workspace.list":
             return {"workspaces": [{"workspace_id": "w1", "label": "space"}]}
         if method == "agent.list":
@@ -295,8 +297,10 @@ class TestTheMapIsTheSourceOfTruth(unittest.TestCase):
         action = actions_mod.ACTIONS[name]
         fake = FakeClient()
         ctx = actions_mod.Context(
-            fake, workspace_id="w1", tab_id="w1:t2", pane_id="w1:p1"
+            fake, workspace_id="w1", tab_id="w1:t2", pane_id="w1:p1", cwd="/"
         )
+        # The TUI actions run the entry the overlay says the key stands for.
+        ctx.entry = actions_mod.Tui(key="x", name="sh", command=("sh",))
         value = "1" if name in self.NUMERIC else "x"
         outcome = actions_mod.EXECUTORS[name](ctx, value)
         return action, fake.calls, outcome, value

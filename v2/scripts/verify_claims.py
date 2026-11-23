@@ -1464,7 +1464,7 @@ def check_navigatr_listed_guard_is_real():
         "a root that does not list the navigatr fails the layer tests",
         [(
             "src/managr/tree.py",
-            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\"))\n",
+            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\", value=value))\n",
             "    pass\n",
         )],
         "test_layers.py",
@@ -2503,7 +2503,7 @@ def check_agents_listed_guard_is_real():
         "a root that does not list the agents list fails the layer tests",
         [(
             "src/managr/tree.py",
-            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\"))\n",
+            "    root.items.append(Item(key=key, desc=desc, action=action, layer=\"root\", value=value))\n",
             "    pass\n",
         )],
         "test_layers.py",
@@ -2591,28 +2591,60 @@ def check_agents_open_guard_is_real():
     )
 
 
-def check_lazygit_directory_guard_is_real():
-    """Start lazygit in the plugin's directory instead of the pane's.
+def check_tui_directory_guard_is_real():
+    """Start the program without going to the pane's directory first.
 
-    lazygit shows the repository the user was working in. The plugin's own
-    directory is a different repository, and the test runs lazygit from a
-    directory that only the pane has.
+    The program shows what the user was working in: lazygit shows the
+    repository of the pane. The plugin's own directory is a different
+    repository, and the test runs the program from a directory that only
+    the pane has.
     """
     check_revert(
-        "lazygit started without the pane's directory fails the layer tests",
+        "a TUI started without the pane's directory fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "        try:\n"
-            "            return subprocess.call(argv, cwd=cwd)\n"
-            "        finally:\n"
-            "            signal.signal(\n",
-            "        try:\n"
-            "            return subprocess.call(argv, cwd=None)\n"
-            "        finally:\n"
-            "            signal.signal(\n",
+            "            os.chdir(handover.cwd)\n",
+            "",
+        )],
+        "test_layers.py",
+        "the directory the program is started in",
+    )
+
+
+def check_tui_exec_guard_is_real():
+    """Do not replace the overlay with the program.
+
+    The overlay is a popup and a second popup is refused, so the program
+    has to *be* the overlay's process. Without the exec nothing runs and
+    the overlay returns its own exit code; the pty run sees neither the
+    program nor the end of the overlay.
+    """
+    check_revert(
+        "an overlay that does not exec the program fails the pty tests",
+        [(
+            "src/managr/overlay.py",
+            "            os.execvp(handover.argv[0], list(handover.argv))\n",
+            "            pass\n",
         )],
         "test_overlay_pty.py",
-        "the directory lazygit is started in",
+        "the exec that replaces the overlay",
+    )
+
+
+def check_tui_split_guard_is_real():
+    """Split downwards instead of to the right.
+
+    The uppercase key is "the same program, to the right of this pane".
+    """
+    check_revert(
+        "a TUI split in the wrong direction fails the layer tests",
+        [(
+            "src/managr/actions.py",
+            '                {"direction": "right", "target_pane_id": "$pane_id", "cwd": "$cwd", "focus": True},\n',
+            '                {"direction": "down", "target_pane_id": "$pane_id", "cwd": "$cwd", "focus": True},\n',
+        )],
+        "test_layers.py",
+        "the direction of the TUI split",
     )
 
 
@@ -3200,7 +3232,9 @@ def main():
     check_agents_key_shadowing_guard_is_real()
     check_agents_numbering_guard_is_real()
     check_agents_open_guard_is_real()
-    check_lazygit_directory_guard_is_real()
+    check_tui_directory_guard_is_real()
+    check_tui_exec_guard_is_real()
+    check_tui_split_guard_is_real()
     check_wide_character_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()

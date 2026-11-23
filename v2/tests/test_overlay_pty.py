@@ -773,17 +773,20 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
                 )
 
 
-class TestLazygitPty(unittest.TestCase):
-    """The lazygit key, end to end, in a real pty.
+class TestTuiPty(unittest.TestCase):
+    """The TUI keys, end to end, in a real pty.
 
-    The fake lazygit prints a line of its own, so the test can tell lazygit's
-    output from the overlay's redraw that follows it.
+    The overlay is replaced by the program, so the checks are about what is
+    left: the fake program ran in the pane's directory, on a cooked
+    terminal, as the same process (a replaced one, not a child), and the
+    overlay never drew another frame or reached its own exit.
     """
 
     DRIVER = r'''
 import fcntl, os, sys, termios
 # A popup's pty is its controlling terminal, so ctrl-c there is a SIGINT to
-# the foreground group. A bare pty is not, and the test would not reach lazygit.
+# the foreground group. A bare pty is not, and the test would not reach the
+# program.
 os.setsid()
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 sys.path.insert(0, "__SRCPATH__")
@@ -793,6 +796,8 @@ class FakeClient:
     def call(self, method, params=None):
         return {}
 
+with open(os.environ["TUI_OUT"] + ".managr-pid", "w") as handle:
+    handle.write(str(os.getpid()))
 km = keymap_mod.Keymap(prefix="C-a", bindings={})
 tree = tree_mod.build(keymap=km, labels={})
 ctx = actions_mod.Context(FakeClient(), workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1", cwd=__CWD__)
@@ -806,33 +811,36 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
         self.bin = os.path.join(self.dir, "bin")
         self.empty = os.path.join(self.dir, "empty")
         self.pane_dir = os.path.join(self.dir, "project")
-        self.out = os.path.join(self.dir, "lazygit-cwd")
+        self.out = os.path.join(self.dir, "ran")
         for path in (self.bin, self.empty, self.pane_dir):
             os.mkdir(path)
-        # The fake records where it was started. With LAZYGIT_WAIT set it
-        # waits for a ctrl-c, which it traps and reports, so the test can tell
-        # the signal reached lazygit and not the overlay.
-        fake = os.path.join(self.bin, "lazygit")
-        with open(fake, "w", encoding="utf-8") as handle:
-            handle.write(
-                "#!/bin/sh\n"
-                'pwd -P > "$LAZYGIT_OUT"\n'
-                'if [ -n "$LAZYGIT_WAIT" ]; then\n'
-                "  trap 'printf \"LAZYGIT-INT\\r\\n\"; exit 0' INT\n"
-                "  sleep 2 &\n"
-                "  wait\n"
-                "fi\n"
-                'printf "LAZYGIT-RAN\\r\\n"\n'
-            )
-        os.chmod(fake, 0o755)
-        # The fake's own directory comes first, and the rest of the PATH stays:
-        # the fake calls `sleep`, and a PATH of the fake's directory alone
-        # would not find it, and the wait would be over before it began.
+        # The fake records where it was started and which process it is.
+        # With TUI_WAIT set it waits for a ctrl-c, which it traps and
+        # reports, so the test can tell the signal reached the program.
+        for name in ("lazygit", "btop", "yazi"):
+            fake = os.path.join(self.bin, name)
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    'pwd -P > "$TUI_OUT.cwd"\n'
+                    'echo $$ > "$TUI_OUT.pid"\n'
+                    'echo "$0" > "$TUI_OUT.name"\n'
+                    "stty -a | tr ' ' '\\n' | grep -qx icanon && printf 'COOKED\\r\\n'\n"
+                    'if [ -n "$TUI_WAIT" ]; then\n'
+                    "  trap 'printf \"TUI-INT\\r\\n\"; exit 0' INT\n"
+                    "  sleep 2 &\n"
+                    "  wait\n"
+                    "fi\n"
+                    'printf "TUI-RAN\\r\\n"\n'
+                )
+            os.chmod(fake, 0o755)
+        # The fake's own directory comes first, and the rest of the PATH
+        # stays: the fake calls `sleep` and `stty`.
         patcher = mock.patch.dict(
             os.environ,
             {
                 "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
-                "LAZYGIT_OUT": self.out,
+                "TUI_OUT": self.out,
                 "HERDR_PLUGIN_CONFIG_DIR": self.dir,
             },
         )
@@ -845,26 +853,42 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
         out, err, _during, _after = _run(keys, driver=driver)
         return out, err
 
-    def test_l_runs_lazygit_in_the_panes_directory_and_the_overlay_comes_back(self):
-        out, err = self._run([b"l", b"\x1b"])
-        with open(self.out, encoding="utf-8") as handle:
-            started_in = handle.read().strip()
-        self.assertEqual(os.path.realpath(started_in), os.path.realpath(self.pane_dir))
-        self.assertIn("LAZYGIT-RAN", out)
-        # The overlay was drawn again after lazygit quit, and Escape still
-        # closed it: the exit code is only reached when it was still open.
-        self.assertGreater(out.rfind("\x1b[H\x1b[2J"), out.find("LAZYGIT-RAN"))
-        self.assertIn("navigation", ANSI.sub("", last_frame(out)))
-        self.assertIn("EXIT=0", err)
+    def _read(self, suffix):
+        with open("%s.%s" % (self.out, suffix), encoding="utf-8") as handle:
+            return handle.read().strip()
 
-    def test_ctrl_c_in_lazygit_reaches_lazygit_and_not_the_overlay(self):
-        with mock.patch.dict(os.environ, {"LAZYGIT_WAIT": "1"}):
-            out, err = self._run([b"l", b"\x03", b"\x1b"])
-        self.assertIn("LAZYGIT-INT", out, "ctrl-c did not reach lazygit")
-        self.assertIn("navigation", ANSI.sub("", last_frame(out)))
-        self.assertIn("EXIT=0", err, "ctrl-c in lazygit closed the overlay")
+    def test_each_key_runs_its_program_in_the_panes_directory_and_managr_is_gone(self):
+        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi")):
+            out, err = self._run([key])
+            self.assertIn("TUI-RAN", out, name)
+            self.assertEqual(
+                os.path.realpath(self._read("cwd")), os.path.realpath(self.pane_dir), name
+            )
+            self.assertEqual(os.path.basename(self._read("name")), name)
+            # The program is the overlay's own process, replaced: the same
+            # pid. Nothing is left that could draw the overlay again.
+            self.assertEqual(self._read("pid"), self._read("managr-pid"), name)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(self._read("managr-pid")), 0)
+            self.assertNotIn("EXIT=", err, "%s: the overlay came back" % name)
+            after = out[out.find("TUI-RAN"):]
+            self.assertNotIn("navigation", ANSI.sub("", after), name)
+            self.assertNotIn("\x1b[H\x1b[2J", after, name)
 
-    def test_without_lazygit_the_overlay_says_so_and_stays_open(self):
+    def test_the_program_gets_a_cooked_terminal_and_the_name_as_its_title(self):
+        out, _err = self._run([b"l"])
+        self.assertIn("COOKED", out)
+        title = out.find("\x1b]2;lazygit\x07")
+        self.assertGreaterEqual(title, 0, "the title escape was not written")
+        self.assertLess(title, out.find("TUI-RAN"))
+
+    def test_ctrl_c_reaches_the_program(self):
+        with mock.patch.dict(os.environ, {"TUI_WAIT": "1"}):
+            out, err = self._run([b"l", b"\x03"])
+        self.assertIn("TUI-INT", out, "ctrl-c did not reach the program")
+        self.assertNotIn("EXIT=", err)
+
+    def test_without_the_program_the_overlay_says_so_and_stays_open(self):
         with mock.patch.dict(os.environ, {"PATH": self.empty}):
             out, err = self._run([b"l", b"\x1b"])
         self.assertIn("lazygit is not installed", ANSI.sub("", out))

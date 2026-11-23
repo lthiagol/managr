@@ -181,11 +181,18 @@ class TestTheDeadCode(unittest.TestCase):
                 or layer_id in modes,
                 "the glyph %r has no layer" % layer_id,
             )
-        # An action the root lists has a glyph in its own section, named by
-        # the action: the lazygit row is one, and nothing else has one.
-        root_actions = [item.action for item in built.root.items if item.executable]
-        for action in icons.get("action", {}):
-            self.assertIn(action, root_actions, "the glyph %r is for no root action" % action)
+        # A TUI entry the root lists has a glyph in its own section, named
+        # by the entry's `icon`, and no glyph is for an entry that is not
+        # there.
+        tui = icons.get("tui", {})
+        self.assertTrue(built.tui, "the bundled tree lists no TUI entry")
+        for entry in built.tui:
+            self.assertTrue(tui.get(entry.icon), "no glyph for %r" % entry.name)
+        for name in tui:
+            self.assertIn(name, [entry.icon for entry in built.tui], "the glyph %r is for no entry" % name)
+        # lazygit is the git branch of Nerd Font v3 (U+F418), as in the
+        # user's own starship.toml.
+        self.assertEqual(tui["lazygit"], "\uf418")
 
 
 class TestTheInternalActions(unittest.TestCase):
@@ -197,7 +204,7 @@ class TestTheInternalActions(unittest.TestCase):
             self.assertNotIn(name, public)
             self.assertIn(name, actions_mod.EXECUTORS)
 
-    def test_the_public_set_is_the_whole_map_but_those_three(self):
+    def test_the_public_set_is_the_whole_map_but_the_internal_ones(self):
         self.assertEqual(
             len(actions_mod.public_executors()),
             len(actions_mod.EXECUTORS) - len(actions_mod.INTERNAL_ACTIONS),

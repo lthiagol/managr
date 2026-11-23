@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import tempfile
 import sys
 import time
@@ -598,128 +599,416 @@ class TestUserOverride(unittest.TestCase):
         # And the fetched rows are added to them, not put in their place.
         self.assertIn("Open the layered keymap", descs)
 
-    def test_the_lazygit_key_comes_from_the_user_file(self):
+    def _build(self):
+        """The tree, and what it said on stderr while it was built."""
+        merge_mod._WARNED.clear()
+        self.addCleanup(merge_mod._WARNED.clear)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        return tree, stderr.getvalue()
+
+    def _root(self, tree):
+        return {item.key: item for item in tree.root.items}
+
+    def test_the_root_lists_every_tui_entry_and_its_split(self):
+        tree, said = self._build()
+        root = self._root(tree)
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+            self.assertEqual(root[key].desc, name)
+            self.assertEqual(root[key].action, actions_mod.RUN_TUI)
+            self.assertEqual(root[key.upper()].desc, "%s in a split" % name)
+            self.assertEqual(root[key.upper()].action, actions_mod.RUN_TUI_SPLIT)
+        self.assertEqual(said, "")
+
+    def test_a_user_entry_overrides_the_bundled_one_by_its_key(self):
+        self._write('[[tui]]\nkey = "l"\ncommand = ["lazygit", "--debug"]\n')
+        tree, said = self._build()
+        entry = tree.tui_entry("lazygit")
+        self.assertEqual(entry.command, ("lazygit", "--debug"))
+        # The fields the user did not name are the bundled ones.
+        self.assertEqual(entry.key, "l")
+        self.assertEqual(entry.icon, "lazygit")
+        self.assertEqual(said, "")
+
+    def test_an_entry_moves_to_another_key_by_its_name(self):
+        self._write('[[tui]]\nname = "btop"\nkey = "m"\n')
+        tree, said = self._build()
+        root = self._root(tree)
+        self.assertEqual(root["m"].desc, "btop")
+        self.assertEqual(root["M"].desc, "btop in a split")
+        self.assertNotIn("b", root)
+        self.assertNotIn("B", root)
+        self.assertEqual(tree.tui_entry("btop").command, ("btop",))
+
+    def test_a_user_can_add_an_entry_and_name_its_split_key(self):
+        self._write(
+            '[[tui]]\nkey = "k"\nname = "k9s"\ncommand = ["k9s"]\nsplit_key = "K"\n'
+            '[[tui]]\nkey = "g"\nname = "gitui"\ncommand = "gitui --watch"\nsplit_key = ""\n'
+        )
+        tree, said = self._build()
+        root = self._root(tree)
+        self.assertEqual(root["K"].desc, "k9s in a split")
+        self.assertEqual(tree.tui_entry("gitui").command, ("gitui", "--watch"))
+        self.assertNotIn("G", root)
+        self.assertEqual(said, "")
+
+    def test_a_new_entry_is_known_by_its_own_name_not_an_internal_one(self):
+        self._write(
+            '[[tui]]\nkey = "k"\nname = "htop"\ncommand = ["htop"]\ncolour = "red"\n'
+            '[[tui]]\nkey = "q"\ncommand = ["btop"]\n'
+        )
+        tree, said = self._build()
+        # The glyph defaults to the name, so a glyph a user gives in
+        # icons.toml under that name is the one shown.
+        self.assertEqual(tree.tui_entry("htop").icon, "htop")
+        self.assertEqual(tree.tui_entry("q").icon, "q")
+        self.assertIn("'htop'", said)
+        self.assertIn("colour", said)
+        self.assertNotIn("\0", said)
+        self.assertNotIn("new0", said)
+
+    def test_an_unknown_tui_field_is_dropped_with_a_word(self):
+        self._write('[[tui]]\nkey = "l"\ncolour = "red"\n')
+        tree, said = self._build()
+        self.assertIn("colour", said)
+        self.assertEqual(tree.tui_entry("lazygit").command, ("lazygit",))
+
+    def test_an_entry_without_a_command_is_not_listed(self):
+        self._write('[[tui]]\nkey = "q"\nname = "nothing"\n')
+        tree, said = self._build()
+        self.assertNotIn("q", self._root(tree))
+        self.assertIn("nothing", said)
+        self.assertIn("needs a key and a command", said)
+
+    def test_a_layer_that_takes_a_tui_key_keeps_it(self):
+        # The layer's own binding wins, the root does not list a btop it
+        # cannot reach by that key -- and says so. The split's key is its
+        # own key, and it is still free.
+        self._write('[[layer]]\nid = "mine"\nkey = "b"\ntitle = "my stuff"\n')
+        tree, said = self._build()
+        root = self._root(tree)
+        self.assertEqual(root["b"].action, "layer:mine")
+        self.assertEqual(root["B"].action, actions_mod.RUN_TUI_SPLIT)
+        self.assertEqual(tree.tui_entry("btop").key, "")
+        self.assertEqual(tree.tui_entry("btop").split_key, "B")
+        self.assertIn("btop", said)
+        self.assertIn("not reachable", said)
+
+    def test_a_layer_that_takes_the_split_key_keeps_it(self):
+        self._write('[[layer]]\nid = "mine"\nkey = "L"\ntitle = "my stuff"\n')
+        tree, said = self._build()
+        root = self._root(tree)
+        self.assertEqual(root["L"].action, "layer:mine")
+        self.assertEqual(root["l"].action, actions_mod.RUN_TUI)
+        self.assertEqual(tree.tui_entry("lazygit").split_key, "")
+        self.assertIn("lazygit in a split", said)
+
+    def test_a_key_that_cannot_be_pressed_is_not_listed(self):
+        self._write('[[tui]]\nname = "lazygit"\nkey = "ll"\n')
+        tree, said = self._build()
+        self.assertNotIn("ll", self._root(tree))
+        self.assertNotIn("l", self._root(tree))
+        self.assertIn("cannot be pressed", said)
+
+    def test_a_tui_key_that_is_the_reference_key_is_refused(self):
+        self._write('[[tui]]\nname = "lazygit"\nkey = "?"\n')
+        tree, said = self._build()
+        self.assertEqual(self._root(tree)["?"].action, "layer:reference")
+        self.assertIn("not reachable", said)
+
+    def test_the_old_lazygit_key_setting_is_reported_not_ignored_in_silence(self):
         self._write('lazygit_key = "x"\n')
-        tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        self.assertEqual(tree.lazygit_key, "x")
-        keys = [item.key for item in tree.root.items]
-        self.assertIn("x", keys)
-        self.assertNotIn("l", keys)
-
-    def test_the_lazygit_key_defaults_to_the_bundled_one(self):
-        tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        self.assertEqual(tree.lazygit_key, "l")
-
-    def test_a_layer_that_takes_the_lazygit_key_keeps_it(self):
-        # The same rule as the agents list and the navigatr: the layer's own
-        # binding wins, and the root does not list a lazygit it cannot reach.
-        self._write('[[layer]]\nid = "mine"\nkey = "l"\ntitle = "my stuff"\n')
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        actions = [item.action for item in tree.root.items]
-        self.assertNotIn(tree_mod.LAZYGIT_ACTION, actions)
-        self.assertEqual(tree.lazygit_key, "")
-        owners = [item.action for item in tree.root.items if item.key == "l"]
-        self.assertEqual(owners, ["layer:mine"])
-        self.assertIn("lazygit", stderr.getvalue())
-        self.assertIn("not reachable", stderr.getvalue())
-
-    def test_a_lazygit_key_that_cannot_be_pressed_is_not_listed(self):
-        self._write('lazygit_key = "ll"\n')
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        actions = [item.action for item in tree.root.items]
-        self.assertNotIn(tree_mod.LAZYGIT_ACTION, actions)
-        self.assertNotIn("ll", [item.key for item in tree.root.items])
-        self.assertIn("cannot be pressed", stderr.getvalue())
-
-    def test_a_lazygit_key_that_is_the_reference_key_is_refused(self):
-        self._write('lazygit_key = "?"\n')
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        owners = [item.action for item in tree.root.items if item.key == "?"]
-        self.assertEqual(owners, ["layer:reference"])
-        self.assertIn("not reachable", stderr.getvalue())
+        tree, said = self._build()
+        self.assertIn("lazygit_key", said)
+        self.assertIn("l", self._root(tree))
 
 
-class TestLazygitRun(unittest.TestCase):
-    """The lazygit key: lazygit runs in the pane's directory, in the overlay.
+class TestTuiRun(unittest.TestCase):
+    """The TUI keys: the program takes the overlay's place, in the pane's directory.
 
-    A fake `lazygit` on PATH records the directory it was started in, so
-    the test sees the real working directory of the child, not a guess.
+    A fake program on PATH records the directory it was started in and the
+    arguments it was given, so the test sees the real working directory of
+    the process, not a guess. The overlay cannot exec inside the test
+    process, so `_hand_over` is run in a forked child: the child is
+    replaced by the fake, and the parent reads what it wrote.
     """
 
+    PROGRAMS = ("lazygit", "btop", "yazi")
+
     def setUp(self):
+        merge_mod._WARNED.clear()
+        self.addCleanup(merge_mod._WARNED.clear)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.bin = os.path.join(self.dir, "bin")
         self.empty = os.path.join(self.dir, "empty")
         self.pane_dir = os.path.join(self.dir, "project")
-        self.out = os.path.join(self.dir, "lazygit-cwd")
         for path in (self.bin, self.empty, self.pane_dir):
             os.mkdir(path)
-        fake = os.path.join(self.bin, "lazygit")
-        with open(fake, "w", encoding="utf-8") as handle:
-            handle.write('#!/bin/sh\npwd -P > "$LAZYGIT_OUT"\n')
-        os.chmod(fake, 0o755)
+        for name in self.PROGRAMS:
+            fake = os.path.join(self.bin, name)
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    'pwd -P > "$TUI_OUT.cwd"\n'
+                    'printf "%s\\n" "$0" "$@" > "$TUI_OUT.argv"\n'
+                )
+            os.chmod(fake, 0o755)
+        self.out = os.path.join(self.dir, "ran")
         patcher = mock.patch.dict(
             os.environ,
             {
-                "PATH": self.bin,
-                "LAZYGIT_OUT": self.out,
+                "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
+                "TUI_OUT": self.out,
                 "HERDR_PLUGIN_CONFIG_DIR": self.dir,
             },
         )
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _overlay(self, cwd=None):
+    def _overlay(self, cwd=None, session=None):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        return make_overlay(
-            tree, FakeSession({}), cwd=self.pane_dir if cwd is None else cwd
+        client = FakeSession(session if session is not None else {})
+        overlay = make_overlay(
+            tree,
+            client,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
+            cwd=self.pane_dir if cwd is None else cwd,
+        )
+        return overlay, client
+
+    def _exec(self, overlay):
+        """Do what run() does after the loop, in a child that the fake replaces."""
+        pid = os.fork()
+        if pid == 0:
+            code = 127
+            try:
+                overlay.out = io.StringIO()
+                overlay._hand_over(os.open(os.devnull, os.O_RDONLY), overlay._handover)
+            finally:
+                os._exit(code)
+        os.waitpid(pid, 0)
+
+    def _socket_calls(self, client):
+        """What was asked of Herdr, without the overlay re-reading the focus."""
+        return [call for call in client.calls if call[0] != "pane.current"]
+
+    def _read(self, suffix):
+        with open("%s.%s" % (self.out, suffix), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_each_key_hands_the_overlay_over_to_its_program(self):
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+            overlay, client = self._overlay()
+            overlay.handle(overlay_mod.Key("char", key))
+            self.assertEqual(overlay._handover.argv, (name,), key)
+            self.assertEqual(overlay._handover.title, name, key)
+            self.assertFalse(overlay.running, "the overlay stayed on after %r" % key)
+            # Nothing is drawn or asked of Herdr: there is no next frame.
+            self.assertEqual(client.calls, [], key)
+
+    def test_the_program_runs_in_the_panes_directory(self):
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "l"))
+        self._exec(overlay)
+        self.assertEqual(
+            os.path.realpath(self._read("cwd").strip()),
+            os.path.realpath(self.pane_dir),
         )
 
-    def test_lazygit_runs_in_the_panes_directory(self):
-        overlay = self._overlay()
-        overlay.handle(overlay_mod.Key("char", "l"))
-        with open(self.out, encoding="utf-8") as handle:
-            started_in = handle.read().strip()
-        self.assertEqual(os.path.realpath(started_in), os.path.realpath(self.pane_dir))
-        # The overlay is back, and it says lazygit came back.
-        self.assertTrue(overlay.running)
-        self.assertEqual(overlay.message, "back from lazygit")
-
-    def test_the_users_lazygit_key_runs_lazygit(self):
+    def test_the_program_gets_its_arguments(self):
         with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
-            handle.write('lazygit_key = "x"\n')
-        overlay = self._overlay()
-        overlay.handle(overlay_mod.Key("char", "x"))
-        self.assertTrue(os.path.exists(self.out), "the user's key did not run lazygit")
+            handle.write('[[tui]]\nkey = "l"\ncommand = ["lazygit", "--debug", "two words"]\n')
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "l"))
+        self._exec(overlay)
+        argv = self._read("argv").splitlines()
+        self.assertEqual(argv[1:], ["--debug", "two words"])
 
-    def test_a_missing_lazygit_says_so_and_the_overlay_stays_open(self):
-        overlay = self._overlay()
-        with mock.patch.dict(os.environ, {"PATH": self.empty}):
-            overlay.handle(overlay_mod.Key("char", "l"))
-        self.assertEqual(overlay.message, "lazygit is not installed")
-        self.assertEqual(overlay.message_kind, "err")
-        self.assertTrue(overlay.running)
-        self.assertFalse(os.path.exists(self.out))
+    def test_the_users_override_runs_instead_of_the_bundled_command(self):
+        with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
+            handle.write('[[tui]]\nname = "yazi"\nkey = "x"\ncommand = ["btop"]\n')
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "y"))
+        self.assertTrue(overlay.running, "the bundled key still ran something")
+        overlay.handle(overlay_mod.Key("char", "x"))
+        self.assertEqual(overlay._handover.argv, ("btop",))
+
+    def _layers(self, text):
+        with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def test_two_entries_can_swap_keys_and_each_key_runs_what_it_says(self):
+        self._layers(
+            '[[tui]]\nname = "lazygit"\nkey = "b"\n'
+            '[[tui]]\nname = "btop"\nkey = "l"\n'
+        )
+        overlay, _ = self._overlay()
+        root = {item.key: item for item in overlay.tree.root.items}
+        self.assertEqual(root["b"].desc, "lazygit")
+        self.assertEqual(root["l"].desc, "btop")
+        for key, program in (("b", "lazygit"), ("l", "btop"), ("B", "lazygit"), ("L", "btop")):
+            overlay, client = self._overlay()
+            overlay.context.client = FakeSession({"pane.split": {"pane": {"pane_id": "w1:p9"}}})
+            overlay.handle(overlay_mod.Key("char", key))
+            if key.islower():
+                self.assertEqual(overlay._handover.argv, (program,), key)
+            else:
+                sent = [c for c in overlay.context.client.calls if c[0] == "pane.send_text"]
+                self.assertEqual(sent[0][1]["text"], program + "\n", key)
+
+    def test_a_name_two_entries_share_does_not_make_one_run_the_other(self):
+        self._layers(
+            '[[tui]]\nkey = "q"\nname = "dup"\ncommand = ["btop"]\n'
+            '[[tui]]\nkey = "r"\nname = "dup"\ncommand = ["yazi"]\n'
+        )
+        for key, program in (("q", "btop"), ("r", "yazi")):
+            overlay, _ = self._overlay()
+            overlay.handle(overlay_mod.Key("char", key))
+            self.assertEqual(overlay._handover.argv, (program,), key)
+
+    def test_a_key_entry_that_renames_a_bundled_one_replaces_it(self):
+        self._layers('[[tui]]\nkey = "b"\nname = "htop"\ncommand = ["btop", "-x"]\n')
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "b"))
+        self.assertEqual(overlay._handover.argv, ("btop", "-x"))
+        self.assertEqual(overlay._handover.title, "htop")
+
+    def test_the_program_does_not_inherit_an_ignored_sigpipe(self):
+        # CPython ignores SIGPIPE, and an ignored disposition survives exec:
+        # `yes | head -1` in the program would print "Broken pipe".
+        pipe = os.path.join(self.bin, "pipecheck")
+        with open(pipe, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\nyes 2>"$TUI_OUT.err" | head -1 >/dev/null\n: > "$TUI_OUT.done"\n')
+        os.chmod(pipe, 0o755)
+        self._layers('[[tui]]\nkey = "l"\ncommand = ["pipecheck"]\n')
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "l"))
+        previous = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGPIPE, previous)
+        self._exec(overlay)
+        self.assertTrue(os.path.exists(self.out + ".done"))
+        self.assertEqual(self._read("err"), "")
+
+    def test_the_title_has_no_control_characters_of_either_kind(self):
+        # C0 (ESC, BEL) and C1 (ST, CSI) controls would end the escape early
+        # or start another one.
+        overlay, _ = self._overlay()
+        handover = actions_mod.Handover(
+            ("lazygit",), self.pane_dir, "x\u009c\u009b2J\u0007y\u001bz\u007f"
+        )
+        written = []
+        overlay.out = mock.Mock(write=written.append, flush=lambda: None)
+        with mock.patch.object(os, "chdir"), mock.patch.object(os, "execvp"):
+            overlay._hand_over(os.open(os.devnull, os.O_RDONLY), handover)
+        self.assertEqual(written, ["\x1b]2;x2Jyz\x07"])
+
+    def test_a_missing_program_says_so_and_the_overlay_stays_open(self):
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+            overlay, client = self._overlay()
+            with mock.patch.dict(os.environ, {"PATH": self.empty}):
+                overlay.handle(overlay_mod.Key("char", key))
+            self.assertEqual(overlay.message, "%s is not installed" % name)
+            self.assertEqual(overlay.message_kind, "err")
+            self.assertTrue(overlay.running)
+            self.assertIsNone(overlay._handover)
 
     def test_a_pane_without_a_directory_says_so(self):
-        overlay = self._overlay(cwd="")
-        overlay.handle(overlay_mod.Key("char", "l"))
-        self.assertEqual(overlay.message, "no directory for this pane")
+        for cwd, key in (("", "l"), (os.path.join(self.dir, "gone"), "b")):
+            overlay, client = self._overlay(cwd=cwd or "")
+            overlay.context.cwd = cwd
+            overlay.handle(overlay_mod.Key("char", key))
+            self.assertEqual(overlay.message, "no directory for this pane")
+            self.assertEqual(overlay.message_kind, "err")
+            self.assertTrue(overlay.running)
+            self.assertIsNone(overlay._handover)
+
+    def test_the_uppercase_key_splits_to_the_right_and_types_the_command(self):
+        session = {"pane.split": {"pane": {"pane_id": "w1:p9"}}}
+        overlay, client = self._overlay(session=session)
+        overlay.handle(overlay_mod.Key("char", "L"))
+        self.assertEqual(
+            self._socket_calls(client),
+            [
+                (
+                    "pane.split",
+                    {
+                        "direction": "right",
+                        "target_pane_id": "w1:p1",
+                        "cwd": self.pane_dir,
+                        "focus": True,
+                    },
+                ),
+                ("pane.send_text", {"pane_id": "w1:p9", "text": "lazygit\n"}),
+            ],
+        )
+        # The overlay does not wait for the program: it closes, and it does
+        # not hand its terminal over, because the program is in the split.
+        self.assertFalse(overlay.running)
+        self.assertIsNone(overlay._handover)
+
+    def test_the_split_quotes_what_the_shell_would_split(self):
+        with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
+            handle.write('[[tui]]\nkey = "y"\ncommand = ["yazi", "my dir", "$HOME"]\n')
+        session = {"pane.split": {"pane": {"pane_id": "w1:p9"}}}
+        overlay, client = self._overlay(session=session)
+        overlay.handle(overlay_mod.Key("char", "Y"))
+        self.assertEqual(
+            self._socket_calls(client)[1],
+            ("pane.send_text", {"pane_id": "w1:p9", "text": "yazi 'my dir' '$HOME'\n"}),
+        )
+
+    def test_a_split_of_a_missing_program_makes_no_pane(self):
+        overlay, client = self._overlay()
+        with mock.patch.dict(os.environ, {"PATH": self.empty}):
+            overlay.handle(overlay_mod.Key("char", "B"))
+        self.assertEqual(overlay.message, "btop is not installed")
         self.assertEqual(overlay.message_kind, "err")
         self.assertTrue(overlay.running)
-        self.assertFalse(os.path.exists(self.out))
+        self.assertEqual(self._socket_calls(client), [])
 
-    def test_the_root_footer_names_the_lazygit_key_when_it_fits(self):
-        overlay = self._overlay()
-        self.assertIn("l lazygit", overlay._footer_text(width=80))
-        self.assertNotIn("lazygit", overlay._footer_text(width=30))
+    def test_a_split_without_a_directory_makes_no_pane(self):
+        overlay, client = self._overlay(cwd="")
+        overlay.handle(overlay_mod.Key("char", "Y"))
+        self.assertEqual(overlay.message, "no directory for this pane")
+        self.assertTrue(overlay.running)
+        self.assertEqual(self._socket_calls(client), [])
+
+    def test_a_split_that_names_no_pane_does_not_type_into_nothing(self):
+        overlay, client = self._overlay(session={"pane.split": {}})
+        overlay.handle(overlay_mod.Key("char", "L"))
+        self.assertEqual([method for method, _ in self._socket_calls(client)], ["pane.split"])
+        self.assertEqual(overlay.message_kind, "err")
+        self.assertTrue(overlay.running)
+
+    def test_the_root_footer_names_the_tui_keys_when_it_fits(self):
+        overlay, _ = self._overlay()
+        wide = overlay._footer_text(width=80)
+        self.assertIn("l/b/y tui", wide)
+        self.assertIn("L/B/Y split", wide)
+        # The ladder: what does not fit is given up, never cut in half. The
+        # split keys are the last to go, because nobody guesses a shifted key.
+        narrow = overlay._footer_text(width=45)
+        self.assertIn("l/b/y tui · L/B/Y split", narrow)
+        self.assertNotIn("reference", narrow)
+        self.assertNotIn("L/B/Y", overlay._footer_text(width=35))
+        self.assertIn("l/b/y tui", overlay._footer_text(width=35))
+        self.assertNotIn("tui", overlay._footer_text(width=20))
+
+    def test_the_split_keys_outlast_the_reference_and_filter_hints(self):
+        # Four entries: "l/b/y/k tui" and "L/B/Y/K split" are wide enough
+        # that the reference hint is the narrower one. The split keys still
+        # have to be the last to go.
+        self._layers('[[tui]]\nkey = "k"\nname = "k9s"\ncommand = ["btop"]\n')
+        overlay, _ = self._overlay()
+        for width in range(30, 80):
+            text = overlay._footer_text(width=width)
+            if "reference" in text:
+                self.assertIn("split", text, "width %d: %r" % (width, text))
+        self.assertIn("L/B/Y/K split", overlay._footer_text(width=46))
 
     def test_every_root_row_has_a_glyph_and_its_label_in_one_column(self):
         # Every keyed root row takes a glyph, and every label starts in the

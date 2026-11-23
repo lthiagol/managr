@@ -20,6 +20,7 @@ sibling table that names its layer:
 """
 
 import os
+import shlex
 from dataclasses import dataclass, field
 
 from . import actions as actions_mod
@@ -35,7 +36,10 @@ KNOWN_LAYER_FIELDS = ("id", "title", "hint", "key")
 KNOWN_ITEM_FIELDS = ("layer", "key", "action", "desc", "keep", "value")
 
 # The settings of the file that are not layers or items.
-KNOWN_SETTINGS = ("reference_key", "navigatr_key", "agents_key", "lazygit_key")
+KNOWN_SETTINGS = ("reference_key", "navigatr_key", "agents_key")
+
+# The fields a `[[tui]]` entry may carry.
+KNOWN_TUI_FIELDS = ("key", "name", "command", "icon", "split_key")
 
 # The action that opens the navigatr.
 #
@@ -55,12 +59,6 @@ NAVIGATR_TITLE = "navigatr"
 # too, and it is listed in the root for the same reason the navigatr is.
 AGENTS_ACTION = "mode:agents"
 AGENTS_TITLE = "agents"
-
-# The action that runs lazygit, and what the root calls it. It is an
-# executor, not a mode: the overlay runs it, and it is listed in the root so
-# the key is discoverable, like the navigatr's.
-LAZYGIT_ACTION = actions_mod.LAZYGIT
-LAZYGIT_TITLE = "lazygit"
 
 # Which layer an action belongs to when generating the flat reference.
 REFERENCE_GROUPS = [
@@ -189,13 +187,32 @@ class Tree:
     navigatr_key: str = ""
     # The key that opens the agents list, from `agents_key`.
     agents_key: str = ""
-    # The key that runs lazygit, from `lazygit_key`. Empty when the root does
-    # not list it: a key nothing lists is a key that does nothing.
-    lazygit_key: str = ""
+    # The TUI entries the root lists. An entry's `key` and `split_key` are
+    # empty when the root does not list that one: a key nothing lists is a
+    # key that does nothing.
+    tui: list = field(default_factory=list)
     # The keymap the tree was built from. The custom layer needs it: the
     # user's own `[[keys.command]]` entries are in it, and they are rows
     # of that layer.
     keymap: object = None
+
+    def tui_entry(self, name):
+        """The first TUI entry the root lists under this name, or None."""
+        for entry in self.tui:
+            if entry.name == name:
+                return entry
+        return None
+
+    def tui_at(self, place):
+        """The TUI entry a root row stands for: its `value`, or None.
+
+        A row's value is the entry's place in the list, because a name is
+        not unique -- two entries can be given one.
+        """
+        try:
+            return self.tui[int(place)]
+        except (ValueError, IndexError):
+            return None
 
     def layer(self, layer_id):
         if layer_id == "root":
@@ -461,28 +478,28 @@ def build(keymap=None, definition_path=None, labels=None):
             "reference_key": bundled_data.get("reference_key", ""),
             "navigatr_key": bundled_data.get("navigatr_key", ""),
             "agents_key": bundled_data.get("agents_key", ""),
-            "lazygit_key": bundled_data.get("lazygit_key", ""),
         },
         {
             key: value
             for key, value in (user_data or {}).items()
-            if key not in ("layer", "item")
+            if key not in ("layer", "item", "tui")
         },
         KNOWN_SETTINGS,
         PLUGIN,
         user_path or bundled_path,
-        truthy_only=("reference_key", "navigatr_key", "agents_key", "lazygit_key"),
+        truthy_only=("reference_key", "navigatr_key", "agents_key"),
         expected={
             "reference_key": str,
             "navigatr_key": str,
             "agents_key": str,
-            "lazygit_key": str,
         },
     )
     reference_key = settings.get("reference_key") or ""
     navigatr_key = settings.get("navigatr_key") or ""
     agents_key = settings.get("agents_key") or ""
-    lazygit_key = settings.get("lazygit_key") or ""
+    tui = _merge_tui(
+        bundled_data.get("tui"), (user_data or {}).get("tui"), user_path or bundled_path
+    )
 
     root = Layer(id="root", title="layers", hint="pick a layer")
     for layer_id in order:
@@ -509,10 +526,35 @@ def build(keymap=None, definition_path=None, labels=None):
         root, taken, agents_key, AGENTS_TITLE, AGENTS_ACTION,
         "the agents list", reserved=(reference_key,),
     )
-    lazygit_listed = _mode_entry(
-        root, taken, lazygit_key, LAZYGIT_TITLE, LAZYGIT_ACTION,
-        "lazygit", reserved=(reference_key,),
-    )
+    listed_tui = []
+    for entry in tui:
+        # The row's value is the entry's place in `listed_tui`, not its
+        # name: two entries may end up with one name, and the key a row
+        # was drawn for has to run the program that row says.
+        place = str(len(listed_tui))
+        # The key runs the program in the popup, the other in a split. Each
+        # is a key of the root like the others, so each follows the same
+        # rule on its own: one that is taken is not listed, and the other
+        # still is.
+        popup = _mode_entry(
+            root, taken, entry.key, entry.name, actions_mod.RUN_TUI,
+            entry.name, reserved=(reference_key,), value=place,
+        )
+        split = _mode_entry(
+            root, taken, entry.split_key, "%s in a split" % entry.name,
+            actions_mod.RUN_TUI_SPLIT, "%s in a split" % entry.name,
+            reserved=(reference_key,), value=place,
+        )
+        if popup or split:
+            listed_tui.append(
+                actions_mod.Tui(
+                    key=entry.key if popup else "",
+                    name=entry.name,
+                    command=entry.command,
+                    icon=entry.icon,
+                    split_key=entry.split_key if split else "",
+                )
+            )
     reference_listed = _mode_entry(
         root, taken, reference_key, "all bindings", "layer:reference",
         "the reference view",
@@ -531,12 +573,12 @@ def build(keymap=None, definition_path=None, labels=None):
         reference_key=reference_key if reference_listed else "",
         navigatr_key=navigatr_key or "",
         agents_key=agents_key or "",
-        lazygit_key=lazygit_key if lazygit_listed else "",
+        tui=listed_tui,
         keymap=keymap,
     )
 
 
-def _mode_entry(root, taken, key, desc, action, owner, reserved=()):
+def _mode_entry(root, taken, key, desc, action, owner, reserved=(), value=""):
     """List a view of the root under its key, when the key can be used.
 
     The overlay's keyspace is single characters, so a key of two characters
@@ -565,9 +607,90 @@ def _mode_entry(root, taken, key, desc, action, owner, reserved=()):
             "reachable by it" % (owner, key, owner)
         )
         return False
-    root.items.append(Item(key=key, desc=desc, action=action, layer="root"))
+    root.items.append(Item(key=key, desc=desc, action=action, layer="root", value=value))
     taken.add(key)
     return True
+
+
+def _merge_tui(bundled, user, path):
+    """The TUI entries: the user's over the bundled ones.
+
+    An entry the user writes is matched to a bundled one by its `name` when
+    that is a bundled program's name -- which is how an entry moves to
+    another key: `name = "btop"` and the new key -- and otherwise by its
+    `key`. The fields of the match are merged over the bundled entry's by
+    the one merge rule; an entry that matches nothing is a new one, and it
+    has to be whole.
+
+    Returns the entries that can run: a key, a name and a command.
+    """
+    base = {}
+    for entry in bundled or []:
+        if isinstance(entry, dict) and entry.get("name"):
+            base[entry["name"]] = dict(entry)
+    by_key = {fields.get("key"): name for name, fields in base.items()}
+    user_fields = {}
+    for entry in user or []:
+        if not isinstance(entry, dict):
+            continue
+        # A bundled program's name wins over its key: `name = "lazygit"` with
+        # a key another entry holds *moves* lazygit, and the two entries can
+        # swap keys. Matching the key first merged that entry into the one
+        # that held the key, and the label and the command parted company.
+        name = entry.get("name") if entry.get("name") in base else None
+        if name is None:
+            name = by_key.get(entry.get("key"))
+        if name is None:
+            if not (entry.get("name") or entry.get("key")):
+                continue
+            # A new entry gets a record of its own, whatever it is called:
+            # two of them with one name are two entries, not one merged.
+            # The record's name is what a warning about the entry prints, so
+            # it is the entry's own, with a number only when it is taken.
+            label = str(entry.get("name") or entry.get("key"))
+            name, number = label, 1
+            while name in user_fields or name in base:
+                number += 1
+                name = "%s (%d)" % (label, number)
+        user_fields.setdefault(name, {}).update(entry)
+    merged = merge_mod.merge_records(
+        base, user_fields, KNOWN_TUI_FIELDS, PLUGIN, path, what="tui entry"
+    )
+    out = []
+    for name, fields in merged.items():
+        key = fields.get("key")
+        command = fields.get("command")
+        if isinstance(command, str):
+            command = shlex.split(command)
+        if (
+            not isinstance(key, str)
+            or not key
+            or not isinstance(command, list)
+            or not command
+            or not all(isinstance(part, str) and part for part in command)
+        ):
+            _warn_once(
+                "the tui entry %r in %s needs a key and a command (a list of "
+                "strings); ignoring it" % (fields.get("name") or key or name, path)
+            )
+            continue
+        # The split's key is the shifted key unless the entry names its own;
+        # `split_key = ""` is the way to have none.
+        split_key = fields.get("split_key")
+        if not isinstance(split_key, str):
+            split_key = key.upper() if len(key) == 1 and key.upper() != key else ""
+        icon = fields.get("icon")
+        entry_name = str(fields.get("name") or key)
+        out.append(
+            actions_mod.Tui(
+                key=key,
+                name=entry_name,
+                command=tuple(command),
+                icon=icon if isinstance(icon, str) and icon else entry_name,
+                split_key=split_key,
+            )
+        )
+    return out
 
 
 def _warn_unreachable(layers, order, synthetic):

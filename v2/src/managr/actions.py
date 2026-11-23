@@ -30,8 +30,10 @@ closed" all the same.
 """
 
 import os
+import shlex
 import shutil
 import subprocess
+from dataclasses import dataclass
 
 from .client import HerdrError, HerdrUnavailable
 
@@ -103,11 +105,14 @@ class Outcome:
     colours the message to say which one it was.
     """
 
-    def __init__(self, message="", keep_open=False, close=False, kind="ok"):
+    def __init__(self, message="", keep_open=False, close=False, kind="ok", handover=None):
         self.message = message
         self.keep_open = keep_open
         self.close = close
         self.kind = kind
+        # A `Handover`: the overlay is to be replaced by a program. Only
+        # the overlay owns the terminal, so it is the overlay that does it.
+        self.handover = handover
 
 
 # Herdr reports "nothing happened" as `changed: false` plus a reason. Without
@@ -191,6 +196,12 @@ CONTEXT_VALUES = {
     "$pane_id": ("string", lambda ctx, value, computed: ctx.pane_id, None),
     "$tab_id": ("string", lambda ctx, value, computed: ctx.tab_id, None),
     "$workspace_id": ("string", lambda ctx, value, computed: ctx.workspace_id, None),
+    # The directory of the pane the overlay was opened from, and what the
+    # split of a TUI is told: the id of the pane it made, and the command
+    # line to type into it.
+    "$cwd": ("string", lambda ctx, value, computed: ctx.cwd, None),
+    "$new_pane": ("string", lambda ctx, value, computed: computed.get("new_pane"), None),
+    "$text": ("string", lambda ctx, value, computed: computed.get("text"), None),
     "$value": ("string", lambda ctx, value, computed: value, None),
     "$title": ("string", lambda ctx, value, computed: value or "managr", None),
     "$target": ("string", lambda ctx, value, computed: computed.get("target"), None),
@@ -396,9 +407,6 @@ class Context:
         # to invoke, or the user's own command. The overlay sets it before it
         # runs an entry, and the executors read what they need from it.
         self.entry = None
-        # Gives the terminal to a child process until it exits, and takes it
-        # back. The overlay sets it: only the overlay owns the terminal.
-        self.terminal = None
 
     def refresh(self):
         """Re-read the focused ids. Focus changes under us after any action."""
@@ -731,33 +739,102 @@ def _run_window_command(action, ctx, value):
     )
 
 
-# The command the lazygit key runs. It is in one place, so it is easy to
-# find and to change.
-LAZYGIT_COMMAND = "lazygit"
-# The name of the action the root lists under the lazygit key.
-LAZYGIT = "run_lazygit"
+# -- the TUI entries --------------------------------------------------------
+#
+# A TUI entry is a program the root runs on a key: lazygit, btop, yazi, and
+# whatever the user adds in `layers.toml`. The key runs it in the overlay's
+# own popup; the same key, shifted, runs it in a split to the right.
+
+# The names of the two actions the root lists a TUI entry under.
+RUN_TUI = "run_tui"
+RUN_TUI_SPLIT = "run_tui_split"
 
 
-def _run_lazygit(action, ctx, value):
-    """Run lazygit in the pane's directory, in the overlay's own popup.
+@dataclass
+class Tui:
+    """One TUI entry: the program, and the keys that run it."""
 
-    The overlay is a popup and a popup is a singleton, so lazygit cannot
-    open a popup of its own: it takes the overlay's terminal instead, and
-    the overlay is drawn again when it quits. The directory is the pane's
-    (`ctx.cwd`), not the plugin's: lazygit shows the repository the user
-    was working in, and the plugin's own directory means nothing to them.
+    key: str
+    name: str
+    command: tuple
+    # The name of the glyph in the `[tui]` section of `icons.toml`.
+    icon: str = ""
+    # The key that runs it in a split. Empty when the root does not list it.
+    split_key: str = ""
+
+
+@dataclass
+class Handover:
+    """What the overlay is replaced by: the program, where, and its name."""
+
+    argv: tuple
+    cwd: str
+    title: str
+
+
+def _tui_refusal(ctx):
+    """The Outcome that says why the entry cannot run, or None.
+
+    The program is checked first, because a missing program is the answer
+    that tells the user what to do. Both the popup and the split check
+    both, *before* anything happens: the overlay is not replaced and no
+    pane is made for a program that cannot start.
     """
-    if not ctx.cwd:
+    entry = getattr(ctx, "entry", None)
+    if entry is None or not entry.command:
+        return Outcome("there is no command to run", keep_open=True, kind="err")
+    if shutil.which(entry.command[0]) is None:
+        return Outcome("%s is not installed" % entry.name, keep_open=True, kind="err")
+    if not ctx.cwd or not os.path.isdir(ctx.cwd):
         return Outcome("no directory for this pane", keep_open=True, kind="err")
-    if shutil.which(LAZYGIT_COMMAND) is None:
-        return Outcome("lazygit is not installed", keep_open=True, kind="err")
-    # The overlay gives its terminal to the child. A context without one
-    # (a test that drives the overlay directly) has no terminal to give.
-    terminal = getattr(ctx, "terminal", None)
-    if terminal is None:
-        return Outcome("lazygit needs a terminal", keep_open=True, kind="err")
-    terminal([LAZYGIT_COMMAND], ctx.cwd)
-    return Outcome("back from lazygit", keep_open=True)
+    return None
+
+
+def _run_tui(action, ctx, value):
+    """Run the program in the overlay's own popup, in the pane's directory.
+
+    The overlay is a popup and a popup is a singleton: a second one is
+    refused with `ui_busy`, and Herdr has no floating pane of any other
+    kind. So the program takes the overlay's place -- the overlay hands its
+    terminal over and is gone, and the popup closes when the program quits.
+    The directory is the pane's (`ctx.cwd`), not the plugin's: the program
+    shows what the user was working in.
+
+    The Outcome only *asks*: the overlay owns the terminal, so the overlay
+    restores it and replaces itself.
+    """
+    refusal = _tui_refusal(ctx)
+    if refusal is not None:
+        return refusal
+    entry = ctx.entry
+    return Outcome(
+        "",
+        handover=Handover(tuple(entry.command), ctx.cwd, entry.name),
+    )
+
+
+def _run_tui_split(action, ctx, value):
+    """Run the program in a new pane to the right of the pane's.
+
+    `pane.split` takes no command, so the program is typed into the new
+    pane's shell, and the pane stays at the prompt when the program quits.
+    The overlay closes at once: it does not wait for the program.
+    """
+    refusal = _tui_refusal(ctx)
+    if refusal is not None:
+        return refusal
+    entry = ctx.entry
+    split, send = action.calls
+    made = ctx.client.call(split.method, _resolve(split.params, ctx, value))
+    pane_id = (made.get("pane") or {}).get("pane_id") if isinstance(made, dict) else None
+    if not pane_id:
+        return Outcome("herdr did not say which pane it made", keep_open=True, kind="err")
+    computed = {
+        "new_pane": pane_id,
+        "text": " ".join(shlex.quote(part) for part in entry.command) + "\n",
+    }
+    ctx.client.call(send.method, _resolve(send.params, ctx, value, computed))
+    return Outcome("%s in a split" % entry.name)
 
 
 def _executor(action):
@@ -1047,11 +1124,22 @@ ACTIONS = {
         keep_open=True,
         runner=_run_window_command,
     ),
-    "run_lazygit": Action(
-        LAZYGIT,
+    "run_tui": Action(
+        RUN_TUI,
         [],
         keep_open=True,
-        runner=_run_lazygit,
+        runner=_run_tui,
+    ),
+    "run_tui_split": Action(
+        RUN_TUI_SPLIT,
+        [
+            Call(
+                "pane.split",
+                {"direction": "right", "target_pane_id": "$pane_id", "cwd": "$cwd", "focus": True},
+            ),
+            Call("pane.send_text", {"pane_id": "$new_pane", "text": "$text"}),
+        ],
+        runner=_run_tui_split,
     ),
 }
 
@@ -1067,7 +1155,7 @@ WINDOW_COMMAND = "run_window_command"
 # and a window command. None of them is one of Herdr's own actions -- they
 # are local processes and a plugin invocation -- so they are not part of
 # the public set that `make explain` counts, and they are listed apart.
-INTERNAL_ACTIONS = (PLUGIN_ACTION, SHELL_COMMAND, WINDOW_COMMAND, LAZYGIT)
+INTERNAL_ACTIONS = (PLUGIN_ACTION, SHELL_COMMAND, WINDOW_COMMAND, RUN_TUI, RUN_TUI_SPLIT)
 
 # The functions the overlay runs, one per action. They are thin: the method
 # and the parameters come from the declaration above.

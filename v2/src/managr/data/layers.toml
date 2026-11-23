@@ -43,13 +43,44 @@ navigatr_key = "j"
 # not listed, and neither is a key of more than one character.
 agents_key = "a"
 
-# The key that runs lazygit in the pane's directory, in the overlay's own
-# popup: lazygit takes the terminal, and the overlay is back when it quits.
+# -- TUI entries ------------------------------------------------------------
 #
-# It is a setting for the same reason, and follows the same rules: a key
-# another entry in the root already has is not listed, and neither is a key
-# of more than one character. Without lazygit installed the key says so.
-lazygit_key = "l"
+# A program the root runs on a key. The key runs it in the overlay's own
+# popup, in the pane's directory: the overlay is replaced by the program and
+# the popup closes when the program quits. The same key, shifted, runs it in
+# a split to the right of the pane instead.
+#
+# `key`      one character. A key another entry in the root already has is
+#            not listed, and the warning says so; so is a key of more than
+#            one character.
+# `name`     what the root calls it.
+# `command`  the program and its arguments, as a list.
+# `icon`     the glyph's name in the [tui] section of icons.toml (default:
+#            the name).
+# `split_key` the split's key (default: the key, shifted; "" for none).
+#
+# Your own file overrides an entry by its name when that is a bundled
+# program's name (which is how an entry moves to another key), else by its
+# key, and may add entries of its own.
+# A program that is not installed is reported on the overlay.
+
+[[tui]]
+key = "l"
+name = "lazygit"
+command = ["lazygit"]
+icon = "lazygit"
+
+[[tui]]
+key = "b"
+name = "btop"
+command = ["btop"]
+icon = "btop"
+
+[[tui]]
+key = "y"
+name = "yazi"
+command = ["yazi"]
+icon = "yazi"
 
 # -- layers -----------------------------------------------------------------
 

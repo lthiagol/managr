@@ -78,7 +78,8 @@ herdr plugin action invoke open --plugin managr   # opens it now
 | an item key | run the action |
 | `j` (at the root) | open the places navigatr |
 | `a` (at the root) | open the agents navigatr |
-| `l` (at the root) | run lazygit, in the pane's directory (it takes the terminal until it quits) |
+| `l` `b` `y` (at the root) | run lazygit, btop, yazi in the popup, in the pane's directory; the popup closes when it quits |
+| `L` `B` `Y` (at the root) | the same program, in a split to the right |
 | `h` `l` (in the places navigatr) | fold / unfold the space the cursor is in |
 | `H` `L` (in the places navigatr) | fold / unfold every space |
 | `r` (in the places navigatr) | start the rearranging: pick a tab or a pane up and put it down |

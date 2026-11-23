@@ -10,7 +10,7 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
 [the custom layer](#the-custom-layer) · [the action map](#the-action-map) ·
 [the look and the palette](#the-look-and-the-palette) ·
 [the binding and the trigger](#the-binding-and-the-trigger) ·
-[the lazygit hand-over](#the-lazygit-hand-over)
+[the TUI entries](#the-tui-entries)
 
 ---
 
@@ -47,10 +47,10 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
   popup.** A second popup fails with `ui_busy`. We borrow herdr-navigator's
   vocabulary (tree markers, agent status glyphs, in `icons.toml`), not its
   popup.
-- **The root lists the navigatrs and lazygit.** A key that does something and
-  is nowhere on the screen cannot be found. Their keys (`navigatr_key`,
-  `agents_key`, `lazygit_key` in `layers.toml`, like `reference_key`) can be
-  moved by the user.
+- **The root lists the navigatrs and the TUI entries.** A key that does
+  something and is nowhere on the screen cannot be found. The navigatrs' keys
+  (`navigatr_key`, `agents_key` in `layers.toml`, like `reference_key`) and
+  the TUI entries' keys can be moved by the user.
 - **A key that cannot be pressed is not listed.** The keyspace is single
   characters (`handle()` compares the typed character), so a two-character
   key is refused with a word on stderr, once (the tree is built once per
@@ -455,19 +455,52 @@ The navigatrs are the one place with colour other than the accent hue.
   another, which a manifest cannot express: so `keymap.py`, `tomlite.py` and
   `merge.py` are this plugin's own.
 
-## The lazygit hand-over
+## The TUI entries
 
-`l` at the root runs lazygit. It is the first child the overlay hands the
-terminal to; every other action ran detached or was a socket call.
+`l`, `b` and `y` at the root run lazygit, btop and yazi; `L`, `B` and `Y` run
+the same program in a split. They are `[[tui]]` entries in `layers.toml`
+(`key`, `name`, `command`, `icon`, `split_key`), and one executor runs all of
+them.
 
-- **The child gets a cooked terminal.** lazygit is full-screen and needs the
-  terminal to itself, so `_in_terminal` restores the saved settings, clears the
-  screen, runs the child, and takes raw mode up again in a `finally` (a
-  crash cannot leave keys unechoed).
-- **It runs in the directory the overlay was started from**, the pane's
-  directory, not the plugin's.
-- **SIGINT is ignored while the child runs**, so ctrl-c reaches lazygit and does
-  not close the overlay; the default is put back on exit.
-- **Without lazygit on `PATH` the key says so** and the overlay stays open.
-- **A layer's own binding of the key wins**; the root then lists no entry for
-  it (see "a key that cannot be pressed is not listed").
+- **The popup key replaces the overlay with the program.** A popup is a
+  session singleton and a second one is refused with `ui_busy`; Herdr has no
+  other floating pane. So the overlay restores the terminal (cooked settings,
+  default SIGINT, a clear screen, pending input flushed), changes to the
+  pane's directory and `os.execvp`s the program. It is the same process, so
+  the popup closes when the program quits and the overlay does not come back:
+  there is nothing left to redraw. The executor only *asks* (an `Outcome`
+  with a `Handover`); the overlay owns the terminal, so `run()` does it
+  after its loop.
+- **The directory is the pane's** (`ctx.cwd`), not the plugin's. A pane with
+  no known directory, or one that no longer exists, is refused.
+- **A missing program is checked first**, on `PATH`, before anything
+  happens: the overlay says "`<name>` is not installed" and stays open, and
+  the split makes no pane.
+- **Signals are reset for the program.** CPython ignores SIGPIPE and SIGXFSZ
+  and an ignored signal survives exec, so `_hand_over` puts both back to the
+  default first.
+- **The name is written as the terminal title** (OSC 2) just before the exec,
+  without control characters (C0 or C1).
+  Herdr parses it (a regular pane reports it as `terminal_title`); that Herdr
+  draws it on the *popup's* border is unverified, because a popup has no pane
+  id to ask.
+- **The shifted key splits to the right.** `pane.split` (direction `right`,
+  focus, the pane's directory) makes the pane, then `pane.send_text` types the
+  quoted command line into its shell. `pane.split` takes no command, so the
+  pane stays at the shell prompt when the program quits. The overlay closes
+  without waiting. The key is `key.upper()` unless the entry names a
+  `split_key` (`""` for none).
+- **A user entry overrides by `name`** when that is a bundled program's name
+  (which is how an entry moves to another key, and how two swap keys), else
+  by `key`; an entry that matches nothing is a new one and has to be whole.
+  A root row stands for its entry's place in the list, not its name, so two
+  entries with one name cannot run each other. The merge is the one rule of
+  `merge.py`.
+- **Every key follows the root's taken-key rule**, on its own: a key a layer
+  or another root key already has, or the reference key, is not listed and
+  the warning says so; one of the pair can be listed without the other.
+- **The footer is a ladder** (`l/b/y tui`, then `L/B/Y split`, then the
+  `?` and `/` hints): the shifted keys are the ones nobody guesses, so they
+  are the last given up.
+- **`lazygit_key` is gone**: `[[tui]] name = "lazygit"` with a `key` moves it.
+  The old setting is reported as unknown, not ignored in silence.

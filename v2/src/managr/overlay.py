@@ -41,8 +41,8 @@ would make those actions unreachable.
 import codecs
 import os
 import signal
-import subprocess
 import sys
+import unicodedata
 
 try:
     import select
@@ -56,6 +56,7 @@ except ImportError:  # pragma: no cover - windows
     termios = None
     tty = None
 
+from . import actions as actions_mod
 from . import table
 from . import visuals as visuals_mod
 from . import navigatr as navigatr_mod
@@ -549,11 +550,10 @@ class Overlay:
         self._view_first = 0
         self.running = True
         self._stdin = sys.stdin
-        # The terminal's file descriptor and the settings the overlay found
-        # on it, while run() owns it. A child process is given these back.
-        self._cooked = None
-        # Only the overlay owns the terminal, so only it can give it away.
-        self.context.terminal = self._in_terminal
+        # The program that is to replace the overlay, when a TUI key asked
+        # for one. run() does it, once the terminal is restored: only the
+        # overlay owns the terminal, so only it can give it away.
+        self._handover = None
 
     # -- rendering ----------------------------------------------------------
 
@@ -2219,15 +2219,31 @@ class Overlay:
         # "/filter" and not "/ filter": the hint has to fit beside the
         # position in the bottom border at the width the popup really has.
         base = "esc close · ⌫ up%s · /filter" % reference
-        # The lazygit key goes in when the line has the room for it, and not
-        # otherwise: a footer cut short would name the key without the rest.
-        if self.tree.lazygit_key:
-            wide = "esc close · ⌫ up · %s lazygit%s · /filter" % (
-                self.tree.lazygit_key,
-                reference,
+        # The TUI keys go in when the line has the room for them, and not
+        # otherwise: a footer cut short would name a key without the rest.
+        # The split keys are the ones nobody guesses, so they are the first
+        # to be offered and the last to be given up.
+        keys = "/".join(entry.key for entry in self.tree.tui if entry.key)
+        splits = "/".join(entry.split_key for entry in self.tree.tui if entry.split_key)
+        tui = "%s tui" % keys if keys else ""
+        split = "%s split" % splits if splits else ""
+        ref = "%s reference" % self.tree.reference_key if self.tree.reference_key else ""
+        # The whole line first, then what can be given up: the filter and the
+        # reference hint go before the split keys do, because a user finds
+        # "/" and "?" in the root anyway and does not find a shifted key.
+        for parts in (
+            (tui, split, ref, "/filter"),
+            (tui, split, "/filter"),
+            (tui, split),
+            (tui,),
+        ):
+            if not (tui or split):
+                break
+            text = " · ".join(
+                ["esc close", "⌫ up"] + [part for part in parts if part]
             )
-            if width is None or table.visible_width(wide) <= width:
-                return wide
+            if width is None or table.visible_width(text) <= width:
+                return text
         return base
 
     def _navigatr_footer(self, width=None):
@@ -2365,10 +2381,11 @@ class Overlay:
             # One glyph per layer, on the entry that enters it -- and one
             # for the navigatr, which the root lists as well.
             icon = self.visuals.layer_icon(item.action.split(":", 1)[1])
-        elif item.action == tree_mod.LAZYGIT_ACTION:
-            # Every root row takes a glyph: an action with none would leave
-            # its icon cell blank.
-            icon = self.visuals.action_icon(item.action)
+        elif item.action in (actions_mod.RUN_TUI, actions_mod.RUN_TUI_SPLIT):
+            # Every root row takes a glyph: an entry with none would leave
+            # its icon cell blank. The split of a program has its glyph.
+            entry = self.tree.tui_at(item.value)
+            icon = self.visuals.tui_icon(entry.icon) if entry else ""
         chord = (
             "%s%s%s" % (self.palette.chord, item.chord, self.palette.reset)
             if item.chord
@@ -2541,7 +2558,10 @@ class Overlay:
 
         # The custom layer's rows are not keymap actions: the overlay says
         # which entry the key stands for, and the action map runs it.
-        self.context.entry = self._custom_entry(item)
+        if item.action in (actions_mod.RUN_TUI, actions_mod.RUN_TUI_SPLIT):
+            self.context.entry = self.tree.tui_at(item.value)
+        else:
+            self.context.entry = self._custom_entry(item)
         self._run(item, item.value or None)
 
     def _custom_entry(self, item):
@@ -2928,8 +2948,6 @@ class Overlay:
             self.input_buffer += key.char
 
     def _run(self, item, value):
-        from . import actions as actions_mod
-
         executor = actions_mod.EXECUTORS.get(item.action)
         if executor is None:
             self.message = "%s is not executable" % item.action
@@ -2942,6 +2960,13 @@ class Overlay:
             self.message_kind = "err"
             return
 
+        if outcome.handover is not None:
+            # The overlay is about to become the program. Nothing after
+            # this is the overlay's business: the context is not re-read
+            # and no message is drawn, because there is no next frame.
+            self._handover = outcome.handover
+            self.running = False
+            return
         self.message = outcome.message or item.desc
         # A refusal is not a success: the overlay colours the message to
         # say which one it was.
@@ -3072,7 +3097,6 @@ class Overlay:
         old = termios.tcgetattr(fd)
         self._install_signal_handlers(fd, old)
         reader = KeyReader(fd)
-        self._cooked = (fd, old)
         try:
             tty.setraw(fd)
             self.render()
@@ -3092,47 +3116,62 @@ class Overlay:
                         break
                     self.render()
         finally:
-            self._cooked = None
             self._restore(fd, old)
             self._clear_screen()
+        if self._handover is not None:
+            return self._hand_over(fd, self._handover)
         return 0
 
-    def _in_terminal(self, argv, cwd):
-        """Run a child process on the terminal, and take the terminal back.
+    def _hand_over(self, fd, handover):
+        """Replace the overlay with the program. It does not come back.
 
-        A full-screen program (lazygit) needs the terminal cooked and to
-        itself, and the overlay has it in raw mode. So the settings the
-        overlay found are put back for the child, and raw mode is taken up
-        again when it exits. That is in a `finally`: a child that crashes
-        must not leave the user's keys unechoed or unbuffered.
+        A popup is a session singleton and a second one is refused, so the
+        program cannot have a popup of its own: it takes this one, and the
+        popup closes when it quits -- which is when this process ends,
+        because the program *is* this process by then. There is no
+        child to wait for and no overlay to draw again.
 
-        The child inherits the terminal as stdin, stdout and stderr, and
-        it is not given its own session: it has to stay on this terminal.
+        Called after the terminal is restored (cooked settings, default
+        SIGINT, a clear screen), so the program starts on the terminal the
+        user's own shell would give it, and ctrl-c reaches it.
         """
-        if self._cooked is None:
-            # No terminal under the overlay (a test drives it directly), so
-            # there is nothing to hand over: the child just runs.
-            return subprocess.call(argv, cwd=cwd)
-        fd, old = self._cooked
-        # The child starts on a clear screen, not on the overlay's frame.
-        self._clear_screen()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        # Ctrl-c in a cooked terminal signals the whole foreground group,
-        # the overlay included. The overlay's handler would restore the
-        # terminal and kill it. A no-op handler is replaced by the default
-        # on exec, so the child still gets the default disposition.
-        previous = signal.signal(signal.SIGINT, lambda signum, frame: None)
+        # Keys typed while the overlay was going away were the overlay's;
+        # left in the queue they would be the program's first keystrokes.
         try:
-            return subprocess.call(argv, cwd=cwd)
-        finally:
-            signal.signal(
-                signal.SIGINT,
-                previous if previous is not None else signal.SIG_DFL,
-            )
-            # Keys typed into the child's last moments were the child's; left
-            # in the queue they would reach the overlay as its own keys.
             termios.tcflush(fd, termios.TCIFLUSH)
-            tty.setraw(fd)
+        except (termios.error, OSError):
+            pass
+        # The name goes to the terminal as its title. The program may set
+        # its own over it, and whether Herdr shows it on the popup is
+        # Herdr's to say. Control characters are the terminal's, not the
+        # title's: one would end the escape early.
+        title = "".join(
+            c for c in handover.title if unicodedata.category(c) != "Cc"
+        )
+        try:
+            self.out.write("\x1b]2;%s\x07" % title)
+            self.out.flush()
+        except (OSError, ValueError):
+            pass
+        # CPython ignores SIGPIPE and SIGXFSZ, and an ignored disposition
+        # survives exec: the program and everything it spawns would run
+        # with them ignored (`git log | head` would report EPIPE instead of
+        # dying quietly). A shell, and `subprocess`, put them back.
+        for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+            try:
+                signal.signal(signum, signal.SIG_DFL)
+            except (OSError, ValueError, AttributeError):
+                pass
+        try:
+            os.chdir(handover.cwd)
+            os.execvp(handover.argv[0], list(handover.argv))
+        except OSError as exc:
+            # The program was checked before the overlay left, so this is a
+            # race (it was removed since). The overlay is gone and cannot
+            # say so on its own screen: stderr is where the popup's last
+            # words go.
+            sys.stderr.write("managr: could not start %s: %s\n" % (handover.title, exc))
+            return 1
 
     def _install_signal_handlers(self, fd, old):
         """Restore the terminal when a signal kills us.
