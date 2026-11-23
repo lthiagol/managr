@@ -3323,6 +3323,14 @@ def main():
     check_custom_taken_keys_guard_is_real()
     check_typed_number_guard_is_real()
 
+    # The summary is after the last guard, so it counts them all, and the
+    # exit status is the one `make verify-claims` reports.
+    failed = [name for name, ok, _ in RESULTS if not ok]
+    print("\n%d passed, %d failed" % (len(RESULTS) - len(failed), len(failed)))
+    for name in failed:
+        print("  failed: %s" % name)
+    return 1 if failed else 0
+
 
 # -- the shape pass ----------------------------------------------------------
 #
@@ -3592,12 +3600,6 @@ def check_dead_code_guard_is_real():
         "test_shared.py",
         "the dead socket ping",
     )
-
-    failed = [name for name, ok, _ in RESULTS if not ok]
-    print("\n%d passed, %d failed" % (len(RESULTS) - len(failed), len(failed)))
-    for name in failed:
-        print("  failed: %s" % name)
-    return 1 if failed else 0
 
 
 if __name__ == "__main__":
