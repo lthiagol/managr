@@ -487,6 +487,111 @@ def check_live_check_guard_is_real():
     )
 
 
+def check_live_count_guard_is_real():
+    """Count the unfolded tree in the live check and confirm the test catches it.
+
+    The overlay folds every space but the focused one, so the rows under a
+    folded space are not moves: counting them overshoots onto a pane.
+    """
+    check_revert(
+        "counting the unfolded tree fails the live check's count",
+        [(
+            "scripts/live_check.py",
+            "    items = surface._navigatr_visible()",
+            "    items = surface.navigatr.rows",
+        )],
+        "test_live_check.py",
+        "the navigatr count of the live check",
+    )
+
+
+def check_live_restore_guard_is_real():
+    """Leave a moved pane where the jump put it and confirm the test catches it."""
+    check_revert(
+        "a jump that leaves the pane moved passes the live check",
+        [(
+            "scripts/live_check.py",
+            "    if pane and (space_restored or now_pane != pane):",
+            "    if False:",
+        )],
+        "test_live_check.py",
+        "the focus restore of the live check",
+    )
+
+
+def check_live_outside_guard_is_real():
+    """Call a workspace change during a no-op a failure, and confirm the test catches it."""
+    check_revert(
+        "a focus change outside the check is not a skip",
+        [(
+            "scripts/live_check.py",
+            "    return bool(space_before and space_after and space_before != space_after)",
+            "    return False",
+        )],
+        "test_live_check.py",
+        "the outside-focus SKIP of the live check",
+    )
+
+
+def check_live_open_cursor_guard_is_real():
+    """Open the navigatr one row down and confirm the live check's count follows it.
+
+    The count starts where the overlay's open leaves the cursor, not on the
+    first row, so a cursor the open puts elsewhere changes the count.
+    """
+    check_revert(
+        "a navigatr that opens one row down changes the live check's count",
+        [(
+            "src/managr/overlay.py",
+            "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n",
+            "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n"
+            "        self.navigatr.cursor = 1\n",
+        )],
+        "test_live_check.py",
+        "the cursor the navigatr opens on",
+    )
+
+
+def check_live_count_from_cursor_guard_is_real():
+    """Count from the first row when the navigatr opens elsewhere, and confirm the test catches it.
+
+    The cursor the open leaves is the one the count starts from. A count that
+    assumes the first row lands on a pane once the open has moved the cursor.
+    """
+    check_revert(
+        "a live check that assumes the first row lands on a pane",
+        [
+            (
+                "src/managr/overlay.py",
+                "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n",
+                "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n"
+                "        self.navigatr.cursor = 1\n",
+            ),
+            (
+                "scripts/live_check.py",
+                "    moves = stops.index(targets[0]) - stops.index(cursor)",
+                "    moves = stops.index(targets[0])",
+            ),
+        ],
+        "test_live_check.py",
+        "the count of the live check from the first row",
+    )
+
+
+def check_live_jump_skip_guard_is_real():
+    """Skip a navigatr jump's focus move without checking the overlay's call, and confirm the test catches it."""
+    check_revert(
+        "a jump that skips without checking the overlay's call passes the live check",
+        [(
+            "scripts/live_check.py",
+            "    if moved_outside and asked_for_space and not asked_for_pane:",
+            "    if moved_outside:",
+        )],
+        "test_live_check.py",
+        "the jump verdict of the live check",
+    )
+
+
 def check_anti_wrap_guard_is_real():
     """Let a line be as wide as the terminal and confirm the test catches it.
 
@@ -3266,6 +3371,12 @@ def main():
     check_unlisted_reference_key_guard_is_real()
     check_unreachable_warning_guard_is_real()
     check_live_check_guard_is_real()
+    check_live_count_guard_is_real()
+    check_live_restore_guard_is_real()
+    check_live_outside_guard_is_real()
+    check_live_open_cursor_guard_is_real()
+    check_live_count_from_cursor_guard_is_real()
+    check_live_jump_skip_guard_is_real()
     check_anti_wrap_guard_is_real()
     check_measured_columns_guard_is_real()
     check_column_padding_guard_is_real()

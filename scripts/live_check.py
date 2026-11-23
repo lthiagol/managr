@@ -8,6 +8,8 @@ running session.
     python3 scripts/live_check.py
 """
 
+import ast
+import io
 import os
 import re
 import sys
@@ -20,6 +22,11 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 # The checks below are about what the user *sees*, and the overlay is
 # coloured, so `visible` strips the colour before anything is searched for.
 from support import run_in_pty, visible  # noqa: E402
+from managr import keymap as keymap_mod  # noqa: E402
+from managr import navigatr as navigatr_mod  # noqa: E402
+from managr import overlay as overlay_mod  # noqa: E402
+from managr import tree as tree_mod  # noqa: E402
+from managr.actions import Context  # noqa: E402
 from managr.client import HerdrClient, default_socket_path  # noqa: E402
 
 DRIVER = r'''
@@ -75,41 +82,113 @@ def focused_workspace():
     return None
 
 
-def focused_workspace_row():
-    """How many cursor moves reach the focused workspace, or None.
+def is_focused_space(row):
+    return row.kind == navigatr_mod.WORKSPACE and row.current
 
-    The tree is spaces -> tabs -> panes, so the rows of the spaces are not
-    next to each other: the position of the focused space has to be counted
-    with the plugin's own tree builder, or the jump would go to the wrong
-    row.
 
-    The count is of the rows the cursor can *stop on*, not of the lines:
-    a tab row is a heading, the cursor skips it, and `enter` never goes to
-    one. Counting the tab rows as moves lands the cursor on a pane further
-    down the tree, and the jump becomes a `pane.focus` instead of the
-    `workspace.focus` this check is looking for.
+def cursor_moves_to(tree, client, is_target):
+    """How many `j` presses reach the first row `is_target` matches, or None.
+
+    The overlay is driven the way the check drives it: `j` on the root opens
+    the navigatr through the overlay's own key handling. So the cursor is
+    where that open leaves it, not assumed to be the first row, and the
+    rows are the overlay's own: its folds and its filter apply, and a row
+    counts only when the cursor can stop on it.
+
+    Counting the unfolded tree is the bug this replaces: the overlay folds
+    every space but the focused one, so the rows under a folded space are
+    not moves at all, and the jump overshoots onto a pane.
     """
-    sys.path.insert(0, os.path.join(ROOT, "src"))
-    from managr import navigatr as navigatr_mod
+    surface = overlay_mod.Overlay(tree, Context(client), out=io.StringIO())
+    surface.handle(overlay_mod.Key("char", "j"))
+    if surface.navigatr is None:
+        return None
+    items = surface._navigatr_visible()
+    stops = [
+        index for index, row in enumerate(items) if surface._navigatr_selectable(row)
+    ]
+    cursor = surface.navigatr.cursor
+    targets = [index for index in stops if is_target(items[index])]
+    if cursor not in stops or not targets:
+        return None
+    moves = stops.index(targets[0]) - stops.index(cursor)
+    # The check only presses `j`, so a target above the cursor is out of reach.
+    return moves if moves >= 0 else None
 
-    def listing(method, key):
-        payload = socket_call(method) or {}
-        return payload.get(key) or []
 
-    rows = navigatr_mod.build(
-        listing("workspace.list", "workspaces"),
-        listing("tab.list", "tabs"),
-        listing("pane.list", "panes"),
-        listing("agent.list", "agents"),
+def focused_workspace_row():
+    """How many `j` presses reach the focused space in the places navigatr, or None."""
+    tree = tree_mod.build(keymap=keymap_mod.build(labels={}), labels={})
+    client = HerdrClient(default_socket_path())
+    try:
+        return cursor_moves_to(tree, client, is_focused_space)
+    finally:
+        client.close()
+
+
+def focus_moved_outside(space_before, space_after):
+    """True when the workspace changed while a key was pressed.
+
+    A `focus_direction` never changes the workspace, so a change of
+    workspace during the no-op check was made by something else -- the user,
+    or another tool -- and the check cannot say what its key did.
+    """
+    return bool(space_before and space_after and space_before != space_after)
+
+
+def focus_calls_to_restore(space, pane, now_space, now_pane):
+    """The socket calls that put the focus back where the check found it.
+
+    The space goes first: going to a space focuses a pane of its own, so the
+    pane is put back after it, even when it already looks right. Returns []
+    when the focus is where it was.
+    """
+    calls = []
+    space_restored = False
+    if space and now_space != space:
+        calls.append(("workspace.focus", {"workspace_id": space}))
+        space_restored = True
+    if pane and (space_restored or now_pane != pane):
+        calls.append(("pane.focus", {"pane_id": pane}))
+    return calls
+
+
+def overlay_calls(stderr):
+    """The socket calls the overlay made, from the driver's CALLS line, or []."""
+    for line in stderr.splitlines():
+        if line.startswith("CALLS="):
+            try:
+                return list(ast.literal_eval(line[len("CALLS="):]))
+            except (ValueError, SyntaxError):
+                return []
+    return []
+
+
+def jump_verdict(space_before, pane_before, space_after, pane_after, calls):
+    """What the navigatr jump check makes of the focus after the jump.
+
+    "ok": the focus did not move. "skip": the workspace changed, and the
+    overlay's own calls show it asked for the space that was focused before
+    the jump and asked for no pane -- so the focus was moved afterwards by
+    something outside the check, and the overlay did what it should. "fail":
+    anything else, including a pane.focus, which is the overlay's own move.
+    """
+    if space_before == space_after and pane_before == pane_after:
+        return "ok"
+    moved_outside = bool(space_before and space_after and space_before != space_after)
+    asked_for_space = any(
+        method == "workspace.focus" and (params or {}).get("workspace_id") == space_before
+        for method, params in calls
     )
-    moves = 0
-    for row in rows:
-        if not row.selectable:
-            continue
-        if row.kind == "workspace" and row.current:
-            return moves
-        moves += 1
-    return None
+    asked_for_pane = any(method == "pane.focus" for method, _params in calls)
+    if moved_outside and asked_for_space and not asked_for_pane:
+        return "skip"
+    return "fail"
+
+
+def put_focus_back(calls):
+    for method, params in calls:
+        socket_call(method, params)
 
 
 def run_overlay(keys, timeout=25.0):
@@ -171,11 +250,13 @@ def main():
         return 0
 
     before = focused_pane()
+    space_before = focused_workspace()
     print("focused pane before: %s" % before)
 
     # n = navigation layer, h = focus pane left, esc = up a level, esc = close
     out, err = run_overlay([b"n", b"h", b"\x1b", b"\x1b"])
     after = focused_pane()
+    space_after = focused_workspace()
 
     print("focused pane after:  %s" % after)
     print("stderr: %s" % err.strip().replace("\n", " | "))
@@ -204,10 +285,19 @@ def main():
     # A direction with no neighbour must say so rather than fail silently.
     # A silent no-op is a real failure, not a warning: the user pressed a
     # key and got nothing back.
-    feedback_ok, feedback = check_no_op_feedback(before, after, out)
-    print("%s: %s" % ("OK" if feedback_ok else "FAIL", feedback))
-    if not feedback_ok:
-        ok = False
+    if focus_moved_outside(space_before, space_after):
+        print(
+            "SKIP: focus changed outside the check (workspace %s -> %s)"
+            % (space_before, space_after)
+        )
+    else:
+        feedback_ok, feedback = check_no_op_feedback(before, after, out)
+        print("%s: %s" % ("OK" if feedback_ok else "FAIL", feedback))
+        if not feedback_ok:
+            ok = False
+        # The key moved the pane, in the same space: the check leaves the
+        # focus where the user had it.
+        put_focus_back(focus_calls_to_restore(space_before, before, space_after, after))
 
     # The navigatr: the tree of the live session, drawn in the overlay.
     ok = check_navigatr(ok)
@@ -230,6 +320,7 @@ def check_navigatr(ok):
         return ok
 
     before_space = focused_workspace()
+    before_pane = focused_pane()
     out, err = run_overlay([b"j"] + [b"j"] * index + [b"\r"])
     seen = visible(out)
 
@@ -252,15 +343,28 @@ def check_navigatr(ok):
         print("FAIL: the jump did not send a workspace_id")
         ok = False
 
-    # The jump went to the space that was already focused, so the focus
-    # cannot have moved. If it did, put it back: the check must not leave
-    # the user's session somewhere else.
+    # The jump went to the space that was already focused, so neither the
+    # space nor the pane can have moved. If they did, the overlay's own calls
+    # decide whose doing it was (jump_verdict). Only a move the overlay made
+    # is put back: when something else moved the focus, restoring it would
+    # move the user's focus a second time. A pane row that the count reached
+    # by mistake is a pane.focus, and that is a FAIL here.
     after_space = focused_workspace()
-    if after_space != before_space:
+    after_pane = focused_pane()
+    verdict = jump_verdict(
+        before_space, before_pane, after_space, after_pane, overlay_calls(err)
+    )
+    if verdict == "skip":
+        print(
+            "SKIP: focus changed outside the check (workspace %s -> %s)"
+            % (before_space, after_space)
+        )
+    elif verdict == "fail":
         print("FAIL: the jump moved the focus")
         ok = False
-        if before_space:
-            socket_call("workspace.focus", {"workspace_id": before_space})
+        put_focus_back(
+            focus_calls_to_restore(before_space, before_pane, after_space, after_pane)
+        )
 
     # And Escape goes back to the root layer, with the overlay still open.
     out, err = run_overlay([b"j", b"\x1b", b"\x1b"])
