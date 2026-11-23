@@ -40,6 +40,7 @@ would make those actions unreachable.
 
 import codecs
 import os
+import re
 import signal
 import sys
 import unicodedata
@@ -174,6 +175,24 @@ ITEM_COLUMNS = [
 # Every row starts here, so the rows are set in from the edge.
 ROW_INDENT = "  "
 
+# The root's sections, in the order they are drawn. A section with nothing
+# in it is not drawn.
+ROOT_LAYERS = "layers"
+ROOT_GO_TO = "go to"
+ROOT_TOOLS = "tools"
+
+# What the tools heading says when every split is its key, shifted: then the
+# cells need not say their splits, and the heading says it once for all.
+SPLIT_NOTE = "shift = in a split"
+
+# Between two tool cells on one line. Wider than the column gap, so the cells
+# read as cells and not as one run of words.
+CELL_GAP = 4
+
+# A layer's hint is a list of phrases, split at a comma (with an optional
+# "and" after it) or at a bare " and ". A hint is shortened by whole phrases.
+HINT_PHRASE = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
+
 # The navigatr: the spaces, tabs and panes of the running session.
 #
 # It is not a layer. A layer maps keys to actions; the navigatr is a list
@@ -195,8 +214,7 @@ STATUS_WORD_WIDTH = 7
 # rows of list, or the detail is not worth the list it would cost.
 MIN_DETAIL_HEIGHT = 12
 
-NAVIGATR_TITLE = "navigatr"
-NAVIGATR_HINT = "the spaces, tabs and panes of this session"
+NAVIGATR_HINT ="the spaces, tabs and panes of this session"
 
 # The agents navigatr: a flat list of every agent in the session, the ones
 # that want attention first.
@@ -484,6 +502,54 @@ class KeyReader:
         if self._partial:
             self._decoder.reset()
             self._partial = False
+
+
+def _root_section(item):
+    """Which section of the root an item is listed under."""
+    if item.action in (actions_mod.RUN_TUI, actions_mod.RUN_TUI_SPLIT):
+        return ROOT_TOOLS
+    if item.is_mode:
+        return ROOT_GO_TO
+    return ROOT_LAYERS
+
+
+def _pad_cell(text, width):
+    """`text` padded with spaces to `width` columns, measured without its colours."""
+    return text + " " * max(0, width - table.visible_width(text))
+
+
+def _fit_hint(hint, room):
+    """The hint, cut to the phrases that fit in `room` columns.
+
+    The trailing phrases go first, and they go whole: a phrase cut in half
+    says less than the phrases before it, and it would cut a word. When not
+    even the first phrase fits there is no hint at all. Never an ellipsis.
+    """
+    if not hint or room <= 0:
+        return ""
+    if table.visible_width(hint) <= room:
+        return hint
+    phrases = HINT_PHRASE.split(hint)
+    for count in range(len(phrases) - 1, 0, -1):
+        text = ", ".join(phrases[:count])
+        if table.visible_width(text) <= room:
+            return text
+    return ""
+
+
+def _first_that_fits(options, width):
+    """The first option, joined with " · ", that fits in `width` columns.
+
+    `options` is a ladder, widest first. A part that is empty is left out,
+    so an option can name a key that is not there without a stray dot. The
+    last option is returned even when it is too wide: the border cuts it.
+    """
+    text = ""
+    for parts in options:
+        text = " · ".join(part for part in parts if part)
+        if width is None or table.visible_width(text) <= width:
+            return text
+    return text
 
 
 class Overlay:
@@ -805,22 +871,195 @@ class Overlay:
         # two borders (or the plain footer) and the lines above are rows on
         # the screen too, and a row drawn over the bottom border would push
         # that border off the screen.
-        budget = self._budget(rows, len(lines), frame)
-        start, end = self._window(items, budget)
-        self._view_total = len(items)
-        self._view_budget = budget
-        self._view_first = start + 1
-
+        #
         # Every row is measured, not only the visible ones: the columns then
         # stay where they are while the list scrolls, instead of jumping on
-        # every step.
-        table_rows = [self._item_row(item) for item in items]
-        lines.extend(
-            table.render(table_rows, ITEM_COLUMNS, inner, indent=ROW_INDENT)[
-                start:end
-            ]
-        )
+        # every step. The window is over the lines, not the items: the root
+        # has headings and blank lines between its sections.
+        body = self._layer_rows(layer, inner, items)
+        budget = self._budget(rows, len(lines), frame)
+        start, end = self._window(body, budget)
+        self._view_total = len(body)
+        self._view_budget = budget
+        self._view_first = start + 1
+        lines.extend(body[start:end])
         return lines
+
+    def _layer_rows(self, layer, inner, items):
+        """The lines the rows of a layer take, before the window is cut.
+
+        The root is not a table: it is sections, and its tools are cells.
+        Every other layer is one line per row.
+        """
+        if layer is self.tree.root:
+            return self._root_rows(items, inner)
+        table_rows = [self._item_row(item) for item in items]
+        return table.render(table_rows, ITEM_COLUMNS, inner, indent=ROW_INDENT)
+
+    def _root_rows(self, items, inner):
+        """The root's lines: its sections, each under a title.
+
+        `layers` and `go to` share one set of columns, so their descriptions
+        and hints line up across both sections. `tools` is a line of cells,
+        several to a line: a tool is a key and a name, and a line for each
+        would take most of the screen.
+
+        A section with nothing left in it -- after the filter, or because
+        the user's file has no tools -- is not drawn. A blank line goes
+        between two sections that are drawn.
+        """
+        sections = {ROOT_LAYERS: [], ROOT_GO_TO: [], ROOT_TOOLS: []}
+        for item in items:
+            sections[_root_section(item)].append(item)
+
+        listed = sections[ROOT_LAYERS] + sections[ROOT_GO_TO]
+        widths = self._root_widths(listed, inner)
+        shifted = self._splits_are_shifted(inner)
+        blocks = (
+            (ROOT_LAYERS, [self._root_row(item, widths, inner) for item in sections[ROOT_LAYERS]]),
+            (ROOT_GO_TO, [self._root_row(item, widths, inner) for item in sections[ROOT_GO_TO]]),
+            (ROOT_TOOLS, self._tool_lines(sections[ROOT_TOOLS], inner, shifted)),
+        )
+        lines = []
+        for title, block in blocks:
+            if not block:
+                continue
+            if lines:
+                lines.append("")
+            note = SPLIT_NOTE if title == ROOT_TOOLS and shifted else ""
+            lines.append(self._section_heading(title, note, inner))
+            lines.extend(block)
+        return lines
+
+    def _root_widths(self, items, inner):
+        """(key, icon, description, hint) widths of the root's rows.
+
+        The key, the icon and the description are measured over every row
+        that is listed, so the columns are the same whatever the filter
+        leaves. What gives way when the row is narrow is decided in this
+        order: the hint first (it is shortened, then dropped), the glyph
+        next, and the description last, because the label is what the row
+        is for. The icon column is not there at all when no row has a glyph,
+        so the gap that goes with it is not counted either.
+        """
+        cells = [self._item_row(item) for item in items]
+        key = max([table.visible_width(cell[0]) for cell in cells] or [0])
+        icon = max([table.visible_width(cell[1]) for cell in cells] or [0])
+        desc = max([table.visible_width(cell[2]) for cell in cells] or [0])
+        base = table.visible_width(ROW_INDENT) + key
+        keep_icon = bool(icon) and (
+            base + table.GAP + icon + table.GAP + desc <= inner
+        )
+        start = base + table.GAP + icon if keep_icon else base
+        desc = max(1, min(desc, inner - start - table.GAP))
+        hint = inner - (start + table.GAP + desc + table.GAP)
+        return key, (icon if keep_icon else 0), desc, hint
+
+    def _root_row(self, item, widths, inner):
+        """One row of `layers` or `go to`: key, icon, description, hint."""
+        key_w, icon_w, desc_w, hint_room = widths
+        key, icon, desc, _chord, _note = self._item_row(item)
+        parts = [_pad_cell(key, key_w)]
+        if icon_w:
+            parts.append(_pad_cell(icon, icon_w))
+        parts.append(_pad_cell(truncate(desc, desc_w), desc_w))
+        line = ROW_INDENT + (" " * table.GAP).join(parts)
+        hint = _fit_hint(self._plain_text(item.hint), hint_room)
+        if hint:
+            line += " " * table.GAP + "%s%s%s" % (self.palette.hint, hint, self.palette.reset)
+        return truncate(line.rstrip(), inner)
+
+    def _splits_are_shifted(self, inner):
+        """True when the tools heading can say the splits, for all of them.
+
+        That is when every tool has a key and a split, and the split is the
+        key in upper case: "shift = in a split" then says it for every cell.
+        The heading needs the room for the note beside its title. When it
+        has not, the cells say their own splits, and nothing is lost.
+        """
+        tools = self.tree.tui
+        if not tools:
+            return False
+        for entry in tools:
+            if not entry.key or not entry.split_key:
+                return False
+            if entry.split_key != entry.key.upper():
+                return False
+        needed = (
+            table.visible_width(ROW_INDENT + ROOT_TOOLS)
+            + table.GAP
+            + table.visible_width(SPLIT_NOTE)
+            + 1
+        )
+        return needed <= inner
+
+    def _tool_lines(self, items, inner, shifted):
+        """The tools that are shown, as cells, wrapped onto lines.
+
+        A cell is never cut to make a line fit: a cell that does not fit
+        starts the next line. The cells are in the order of the entries.
+        """
+        shown = set(item.value for item in items)
+        budget = inner - table.visible_width(ROW_INDENT)
+        cells = []
+        for place, entry in enumerate(self.tree.tui):
+            if str(place) not in shown:
+                continue
+            cell = self._tool_cell(entry, shifted, split=True)
+            if table.visible_width(cell) > budget:
+                # A split that does not fit beside the name goes first: a
+                # cell cut in half says less than a cell without its split.
+                cell = self._tool_cell(entry, shifted, split=False)
+            cells.append(cell)
+        lines = []
+        line = ""
+        for cell in cells:
+            if not line:
+                line = cell
+            elif table.visible_width(line) + CELL_GAP + table.visible_width(cell) <= budget:
+                line += " " * CELL_GAP + cell
+            else:
+                lines.append(line)
+                line = cell
+        if line:
+            lines.append(line)
+        return [truncate(ROW_INDENT + line, inner) for line in lines]
+
+    def _tool_cell(self, entry, shifted, split):
+        """One tool: its key, its glyph and name, and its split when it is asked for.
+
+        The split is asked for when the heading does not say it (`shifted`),
+        and when the cell has the room (`split`).
+        """
+        parts = []
+        if entry.key:
+            parts.append("%s%s%s" % (self.palette.accent, entry.key, self.palette.reset))
+        icon = self.visuals.tui_icon(entry.icon)
+        name = self._plain_text(entry.name)
+        parts.append("%s %s" % (icon, name) if icon else name)
+        if split and entry.split_key and not shifted:
+            parts.append(
+                "%s%s%s %ssplit%s"
+                % (
+                    self.palette.accent, entry.split_key, self.palette.reset,
+                    self.palette.hint, self.palette.reset,
+                )
+            )
+        return (" " * table.GAP).join(parts)
+
+    def _section_heading(self, title, note, inner):
+        """A section's title, in the heading style, and its note at the right.
+
+        The note is only given when it fits beside the title (`_splits_are_shifted`
+        checks that before it is asked for).
+        """
+        heading = "%s%s%s%s%s" % (
+            ROW_INDENT, self.palette.accent, self.palette.bold, title, self.palette.reset,
+        )
+        if not note:
+            return heading
+        gap = inner - table.visible_width(ROW_INDENT + title) - table.visible_width(note) - 1
+        return heading + " " * gap + "%s%s%s" % (self.palette.hint, note, self.palette.reset)
 
     def _navigatr_body(self, inner, rows, frame):
         """The lines of the navigatr: the tree of the session, in the frame.
@@ -1897,11 +2136,12 @@ class Overlay:
         return FILTER_KEY, separator, buffer
 
     def _matches(self, item, query):
-        """True when the item's description, its key or its chord has it."""
+        """True when the item's description, its key, its chord or its hint has it."""
         return (
             query in item.desc.lower()
             or query in item.key.lower()
             or query in item.chord.lower()
+            or query in item.hint.lower()
         )
 
     def _groups(self, items):
@@ -2022,7 +2262,7 @@ class Overlay:
         return start, start + budget
 
     def _window_state(self):
-        """(items, budget) for the layer as it is right now.
+        """(lines, budget) for the layer as it is right now.
 
         The budget is the same one the render uses. It has to be: the
         scroll is clamped to it, and a clamp that is k rows too small --
@@ -2041,7 +2281,8 @@ class Overlay:
             return [], 1
         items = self._visible_items(layer)
         chrome = self._layer_chrome(layer, inner, items)
-        return items, self._budget(rows, len(chrome), frame)
+        body = self._layer_rows(layer, inner, items)
+        return body, self._budget(rows, len(chrome), frame)
 
     def _scroll(self, delta):
         """Move the window by `delta` rows, and stop at either end."""
@@ -2203,14 +2444,14 @@ class Overlay:
         return line
 
     def _breadcrumb(self):
-        """The path to the current layer: "layers › panes › tabs".
+        """The path to the current layer: "managr › panes".
 
         The last crumb is the layer you are in, and it is the one that is
         coloured: it answers "where am I?" at a glance.
         """
         parts = [self.tree.root.title]
         if self.navigatr is not None:
-            parts.append(AGENTS_TITLE if self._is_agents() else NAVIGATR_TITLE)
+            parts.append(AGENTS_TITLE if self._is_agents() else tree_mod.NAVIGATR_TITLE)
         else:
             for layer_id in self.stack:
                 layer = self.tree.layer(layer_id)
@@ -2227,60 +2468,62 @@ class Overlay:
         )
 
     def _footer_text(self, width=None):
-        """The key hints: what the keys do.
+        """The key hints: what the keys do, on the screen they are drawn on.
 
-        The reference key is the one the tree was built with, so a user who
-        changes `reference_key` in layers.toml sees the real key here.
+        The footer is the only place the user reads what a key does, so it
+        names a key only where that key works. The reference view's key
+        works on the root, and not while the filter is being typed: there
+        "?" is a letter of the query. The TUI keys are in the root's tools
+        section, so the footer does not repeat them.
 
         The hint says what Escape does *now*: while a filter is in force it
-        clears the filter, and only a second Escape goes up a level. A hint
-        that says "esc close" when Escape does something else is a hint
-        that lies, and the footer is the only place the user can read.
+        clears the filter, and only a second Escape goes up a level. The
+        footer is a ladder: the first option that fits the width is the one
+        shown, so a hint is never cut in half.
         """
         if self.navigatr is not None:
             return self._navigatr_footer(width)
-        # The reference hint is there only when the root lists the reference
-        # view. A layer that took the key keeps it, and a footer that names a
-        # key that does nothing is worse than none.
+        if self.input_prompt is not None:
+            # A value is being typed: Enter confirms and Escape cancels, and
+            # the other keys are letters of the value.
+            return _first_that_fits([["enter confirm", "esc cancel"]], width)
         reference = ""
-        if self.tree.reference_key:
-            reference = " · %s reference" % self.tree.reference_key
+        if self.layer_id == "root" and self.tree.reference_key and not self.filtering:
+            reference = "%s all bindings" % self.tree.reference_key
+        # "/filter" is named only where "/" starts the filter. A layer that
+        # binds the key keeps it, and so does a reference key of "/".
+        filter_hint = "" if self._filter_key_is_taken() else "/filter"
         if self.filtering:
-            # The query is being typed: Escape throws it away, Enter keeps
-            # it.
-            return "esc clear · enter keep%s" % reference
-        if self.filter_query:
-            # A filter is in force: Escape is the key that clears it.
-            return "esc clear filter · ⌫ up%s" % reference
-        # "/filter" and not "/ filter": the hint has to fit beside the
-        # position in the bottom border at the width the popup really has.
-        base = "esc close · ⌫ up%s · /filter" % reference
-        # The TUI keys go in when the line has the room for them, and not
-        # otherwise: a footer cut short would name a key without the rest.
-        # The split keys are the ones nobody guesses, so they are the first
-        # to be offered and the last to be given up.
-        keys = "/".join(entry.key for entry in self.tree.tui if entry.key)
-        splits = "/".join(entry.split_key for entry in self.tree.tui if entry.split_key)
-        tui = "%s tui" % keys if keys else ""
-        split = "%s split" % splits if splits else ""
-        ref = "%s reference" % self.tree.reference_key if self.tree.reference_key else ""
-        # The whole line first, then what can be given up: the filter and the
-        # reference hint go before the split keys do, because a user finds
-        # "/" and "?" in the root anyway and does not find a shifted key.
-        for parts in (
-            (tui, split, ref, "/filter"),
-            (tui, split, "/filter"),
-            (tui, split),
-            (tui,),
-        ):
-            if not (tui or split):
-                break
-            text = " · ".join(
-                ["esc close", "⌫ up"] + [part for part in parts if part]
-            )
-            if width is None or table.visible_width(text) <= width:
-                return text
-        return base
+            # The query is being typed: Escape throws it away, Enter keeps it.
+            options = [["esc clear", "enter keep"], ["esc clear"]]
+        elif self.layer_id == "root":
+            # Backspace at the root closes the overlay, so it is not named.
+            if self.filter_query:
+                options = [["esc clear filter", reference], ["esc clear filter"]]
+            else:
+                options = [
+                    ["esc close", reference, filter_hint],
+                    ["esc close", reference],
+                    ["esc close"],
+                ]
+        elif self.filter_query:
+            options = [["esc clear filter", "⌫ up"], ["esc clear filter"]]
+        else:
+            # Escape goes up one level here, the same as backspace does.
+            options = [["esc back", "⌫ up", filter_hint], ["esc back", "⌫ up"], ["esc back"]]
+        return _first_that_fits(options, width)
+
+    def _filter_key_is_taken(self):
+        """True when "/" does something other than start the filter here.
+
+        The root's reference view is looked at before any item, so its key
+        wins; a layer's items are looked at before the filter, so a layer
+        that binds "/" keeps it. The footer must not name a filter that the
+        key does not start.
+        """
+        if self.layer_id == "root" and self.tree.reference_key == FILTER_KEY:
+            return True
+        return FILTER_KEY in self._key_lookup()[0]
 
     def _navigatr_footer(self, width=None):
         """The key hints of the navigatr.

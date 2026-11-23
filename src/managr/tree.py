@@ -49,8 +49,10 @@ KNOWN_TUI_FIELDS = ("key", "name", "command", "icon", "split_key")
 # is not listed anywhere is a key the user cannot find.
 NAVIGATR_ACTION = "mode:navigatr"
 
-# What the root calls the navigatr.
-NAVIGATR_TITLE = "navigatr"
+# What the navigatr is called on screen: the root's row and the overlay's
+# breadcrumb. It is the places of the session, and the word the user reads
+# is the word they are looking for. The code names stay "navigatr".
+NAVIGATR_TITLE = "places"
 
 # The action that opens the agents list, and what the root calls it.
 #
@@ -59,6 +61,10 @@ NAVIGATR_TITLE = "navigatr"
 # too, and it is listed in the root for the same reason the navigatr is.
 AGENTS_ACTION = "mode:agents"
 AGENTS_TITLE = "agents"
+
+# The title of the root's frame. It is the plugin's name, not a layer's: the
+# breadcrumb of a layer starts with it.
+ROOT_TITLE = "managr"
 
 # Which layer an action belongs to when generating the flat reference.
 REFERENCE_GROUPS = [
@@ -130,6 +136,9 @@ class Item:
     # custom layer's rows say it when the command has to be pressed in
     # Herdr rather than run from the overlay.
     note: str = ""
+    # The layer's hint: what the root says beside the layer's name. It is
+    # a muted column of its own, shortened by phrases when it does not fit.
+    hint: str = ""
 
     @property
     def is_layer(self) -> bool:
@@ -501,17 +510,24 @@ def build(keymap=None, definition_path=None, labels=None):
         bundled_data.get("tui"), (user_data or {}).get("tui"), user_path or bundled_path
     )
 
-    root = Layer(id="root", title="layers", hint="pick a layer")
+    # The root has no hint of its own: its sections are titled, and the
+    # frame says where the user is.
+    root = Layer(id="root", title=ROOT_TITLE, hint="")
     for layer_id in order:
         layer = layers[layer_id]
         if layer.key:
             root.items.append(
-                Item(key=layer.key, desc=layer.title, action="layer:" + layer_id, layer="root")
+                Item(
+                    key=layer.key, desc=layer.title, action="layer:" + layer_id,
+                    layer="root", hint=layer.hint,
+                )
             )
 
-    # The navigatr, the agents list and the reference view are listed in the
-    # root, so the key that opens each is discoverable: a key that does
-    # something and is nowhere on the screen is a key the user cannot find.
+    # The navigatr and the agents list are listed in the root, so the key
+    # that opens each is discoverable: a key that does something and is
+    # nowhere on the screen is a key the user cannot find. The reference
+    # view is not a row: the root's footer names its key, so the body is
+    # the places to go and the things to run.
     #
     # The keys are settings from the definition file, so a user who wants
     # one somewhere else moves it there. They share one rule, in _mode_entry.
@@ -555,9 +571,8 @@ def build(keymap=None, definition_path=None, labels=None):
                     split_key=entry.split_key if split else "",
                 )
             )
-    reference_listed = _mode_entry(
-        root, taken, reference_key, "all bindings", "layer:reference",
-        "the reference view",
+    reference_listed = _claim_key(
+        taken, reference_key, "the reference view",
     )
 
     reference = _build_reference(keymap, labels)
@@ -581,6 +596,17 @@ def build(keymap=None, definition_path=None, labels=None):
 def _mode_entry(root, taken, key, desc, action, owner, reserved=(), value=""):
     """List a view of the root under its key, when the key can be used.
 
+    Returns whether it was listed. The key rule is `_claim_key`'s.
+    """
+    if not _claim_key(taken, key, owner, reserved):
+        return False
+    root.items.append(Item(key=key, desc=desc, action=action, layer="root", value=value))
+    return True
+
+
+def _claim_key(taken, key, owner, reserved=()):
+    """Take a key for an entry of the root, when the key can be used.
+
     The overlay's keyspace is single characters, so a key of two characters
     is an entry no keypress can reach. A key a layer already has is taken:
     the layer's own binding wins, and an entry that promised the key would
@@ -589,7 +615,7 @@ def _mode_entry(root, taken, key, desc, action, owner, reserved=(), value=""):
     take even though nothing lists them yet.
 
     `taken` is the set of keys the root has, and the key is added to it
-    when it is listed. Returns whether it was listed.
+    when it is taken. Returns whether it was.
     """
     if not key:
         return False
@@ -607,7 +633,6 @@ def _mode_entry(root, taken, key, desc, action, owner, reserved=(), value=""):
             "reachable by it" % (owner, key, owner)
         )
         return False
-    root.items.append(Item(key=key, desc=desc, action=action, layer="root", value=value))
     taken.add(key)
     return True
 

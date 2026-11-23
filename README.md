@@ -4,12 +4,19 @@ A modal, layered keymap for Herdr. One key opens a tree of layers; each layer
 has its own bare-key vocabulary; actions run directly over the socket API.
 
 ```
-prefix+space  →  layers
-                  n  navigation      p  panes
-                  w  workspaces      t  tabs
-                  s  session         c  custom
-                  j  navigatr       a  agents
-                  ?  all bindings
+prefix+space  →  managr
+                 layers
+                   n  navigation  move focus between panes, spaces
+                   p  panes       split, close, zoom, resize
+                   w  workspaces  create, rename, close and switch
+                   t  tabs        create, rename, close, switch
+                   s  session     config, notifications
+                   c  custom      your own commands
+                 go to
+                   j  places
+                   a  agents
+                 tools                              shift = in a split
+                   l  lazygit    b  btop    y  yazi
                → press p
                   v  split right     s  split down
                   x  close pane      z  zoom
@@ -80,6 +87,7 @@ herdr plugin action invoke open --plugin managr   # opens it now
 | `a` (at the root) | open the agents navigatr |
 | `l` `b` `y` (at the root) | run lazygit, btop, yazi in a popup titled with the tool's name, in the pane's directory; the popup closes when it quits |
 | `L` `B` `Y` (at the root) | the same program, in a split to the right |
+| `?` (at the root) | the reference view: every live Herdr binding |
 | `h` `l` (in the places navigatr) | fold / unfold the space the cursor is in |
 | `H` `L` (in the places navigatr) | fold / unfold every space |
 | `r` (in the places navigatr) | start the rearranging: pick a tab or a pane up and put it down |
@@ -116,7 +124,7 @@ row rather than taking a row of its own: an agent's pane *is* the pane that
 hosts it, so a separate row was a second name for the same destination.
 
 ```
-╭─ layers › navigatr 4 spaces · 7 panes ──────────────────────────────────────╮
+╭─ managr › places 4 spaces · 7 panes ────────────────────────────────────────╮
 │  the spaces, tabs and panes of this session                                 │
 │  > 1 ▾  → tmp  2 tabs · 2 panes · 1 agent                                  │
 │      ├─  → main  1 pane · 1 agent                                          │
@@ -171,7 +179,7 @@ Every agent in the session, in one flat list, **the ones that want attention
 first**: blocked, then working, then done, then idle, then unknown.
 
 ```
-╭─ layers › agents 4 agents · 1 blocked ──────────────────────────────────────╮
+╭─ managr › agents 4 agents · 1 blocked ──────────────────────────────────────╮
 │  every agent in this session, the urgent ones first                         │
 │  >   1 ◉ blocked cursor                                 training-prod › main│
 │      2 ◐ working opencode                                    next-key › main│
@@ -214,12 +222,12 @@ focus between panes leaves it open.
 than the plugin's.
 
 ```
-╭─ layers › custom ───────────────────────────────────────────────────────────╮
+╭─ managr › custom ───────────────────────────────────────────────────────────╮
 │  your own commands, and the actions of every plugin                         │
 │  a  layered keymap                C-a space     press this in herdr         │
 │  b  say hi                        C-a l                                       │
 │  c  Open the layered keymap       managr                                │
-╰─ esc close · ⌫ up · ? reference · /filter ──────────────────────────────────╯
+╰─ esc back · ⌫ up · /filter ─────────────────────────────────────────────────╯
 ```
 
 - **Your own commands** are the `[[keys.command]]` entries in your

@@ -197,7 +197,7 @@ def check_keep_open():
     # If the overlay had closed on the first action, the process would have
     # exited and the nav layer would not still be rendered.
     seen = visible(out)
-    still_open = "layers › navigation" in seen and "focus left" in seen
+    still_open = "managr › navigation" in seen and "focus left" in seen
     report(
         "a keep=true action leaves the overlay open",
         called and still_open,
@@ -1131,17 +1131,22 @@ def check_footer_hint_guard_is_real():
     """
     check_revert(
         "a footer that lies about escape fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        if self.filtering:\n"
-            "            # The query is being typed: Escape throws it away, Enter keeps\n"
-            "            # it.\n"
-            "            return \"esc clear · enter keep%s\" % reference\n"
-            "        if self.filter_query:\n"
-            "            # A filter is in force: Escape is the key that clears it.\n"
-            "            return \"esc clear filter · ⌫ up%s\" % reference\n",
-            "",
-        )],
+        [
+            (
+                "src/managr/overlay.py",
+                "        elif self.filter_query:\n"
+                "            options = [[\"esc clear filter\", \"⌫ up\"], [\"esc clear filter\"]]\n",
+                "        elif self.filter_query:\n"
+                "            options = [[\"esc close\", \"⌫ up\"]]\n",
+            ),
+            (
+                "src/managr/overlay.py",
+                "            if self.filter_query:\n"
+                "                options = [[\"esc clear filter\", reference], [\"esc clear filter\"]]\n",
+                "            if self.filter_query:\n"
+                "                options = [[\"esc close\", reference]]\n",
+            ),
+        ],
         "test_layers.py",
         "the footer's hint about escape",
     )
@@ -3014,12 +3019,12 @@ def check_custom_scroll_budget_guard_is_real():
         "a scroll budget that ignores the custom layer's lines fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "        items = self._visible_items(layer)\n"
             "        chrome = self._layer_chrome(layer, inner, items)\n"
-            "        return items, self._budget(rows, len(chrome), frame)\n",
-            "        items = self._visible_items(layer)\n"
+            "        body = self._layer_rows(layer, inner, items)\n"
+            "        return body, self._budget(rows, len(chrome), frame)\n",
             "        chrome = self._chrome_lines(layer.hint, inner, items)\n"
-            "        return items, self._budget(rows, len(chrome), frame)\n",
+            "        body = self._layer_rows(layer, inner, items)\n"
+            "        return body, self._budget(rows, len(chrome), frame)\n",
         )],
         "test_layers.py",
         "the custom layer's scroll budget",
@@ -3361,6 +3366,15 @@ def main():
     check_dead_code_guard_is_real()
     check_custom_taken_keys_guard_is_real()
     check_typed_number_guard_is_real()
+    check_root_footer_guard_is_real()
+    check_hint_fit_guard_is_real()
+    check_root_section_guard_is_real()
+    check_shift_note_guard_is_real()
+    check_tool_popup_guard_is_real()
+    check_filter_key_taken_guard_is_real()
+    check_reference_slash_guard_is_real()
+    check_reference_hint_guard_is_real()
+    check_places_title_guard_is_real()
 
     # The summary is after the last guard, so it counts them all, and the
     # exit status is the one `make verify-claims` reports.
@@ -3369,6 +3383,183 @@ def main():
     for name in failed:
         print("  failed: %s" % name)
     return 1 if failed else 0
+
+
+def check_root_footer_guard_is_real():
+    """Name the TUI keys in a layer's footer, where `l` resizes a pane.
+
+    The footer names only the keys that work on the screen it is drawn on.
+    The panes layer binds `l`, so a footer that offered `l/b/y tui` there
+    would promise a program the key does not run.
+    """
+    check_revert(
+        "a layer footer that names the tui keys fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            '            options = [["esc back", "⌫ up", filter_hint], ["esc back", "⌫ up"], ["esc back"]]\n',
+            '            options = [["esc back", "⌫ up", filter_hint, "l/b/y tui"], '
+            '["esc back", "⌫ up", filter_hint], ["esc back", "⌫ up"], ["esc back"]]\n',
+        )],
+        "test_layers.py",
+        "the TUI keys in a layer's footer",
+    )
+
+
+def check_hint_fit_guard_is_real():
+    """Cut a layer's hint by characters instead of by whole phrases.
+
+    A hint cut in the middle of a phrase says less than the phrases before
+    it, and it can end in a word that is not one. The fit keeps whole
+    phrases, or drops the hint.
+    """
+    check_revert(
+        "a hint cut by characters fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            '    phrases = HINT_PHRASE.split(hint)\n'
+            '    for count in range(len(phrases) - 1, 0, -1):\n'
+            '        text = ", ".join(phrases[:count])\n'
+            '        if table.visible_width(text) <= room:\n'
+            '            return text\n'
+            '    return ""\n',
+            '    return table.truncate(hint, room)\n',
+        )],
+        "test_layers.py",
+        "the hint cut by characters",
+    )
+
+
+def check_root_section_guard_is_real():
+    """Draw a section that has nothing in it.
+
+    A heading with no rows under it is a heading to nowhere. A section the
+    filter emptied is not drawn, and neither is one the user's file left
+    without entries.
+    """
+    check_revert(
+        "a root section with nothing in it fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        for title, block in blocks:\n"
+            "            if not block:\n"
+            "                continue\n",
+            "        for title, block in blocks:\n",
+        )],
+        "test_layers.py",
+        "the empty section of the root",
+    )
+
+
+def check_shift_note_guard_is_real():
+    """Say "shift = in a split" when a split is not the shifted key.
+
+    The heading says the splits once only when every split is its key in
+    upper case. A split the user moved has to be said in its own cell.
+    """
+    check_revert(
+        "a shift note that ignores the splits fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "            if entry.split_key != entry.key.upper():\n"
+            "                return False\n",
+            "",
+        )],
+        "test_layers.py",
+        "the rule that the heading says the shifted splits",
+    )
+
+
+def check_tool_popup_guard_is_real():
+    """Shrink one tool's popup in the manifest.
+
+    The tools keep their own size whatever the overlay is, so the pin is
+    on their panes: a tool that is 60% is a change of the design.
+    """
+    check_revert(
+        "a tool popup that is not seventy percent fails the entrypoint tests",
+        [(
+            "herdr-plugin.toml",
+            'id = "tui-btop"\ntitle = "btop"\nplacement = "popup"\nwidth = "70%"\n',
+            'id = "tui-btop"\ntitle = "btop"\nplacement = "popup"\nwidth = "60%"\n',
+        )],
+        "test_entrypoint.py",
+        "the width of the btop popup",
+    )
+
+
+def check_filter_key_taken_guard_is_real():
+    """Name "/filter" in a layer that binds "/".
+
+    The filter takes "/" only when nothing in the layer binds it, so a footer
+    that offers "/filter" there promises a filter the key does not start.
+    """
+    check_revert(
+        "a footer that offers /filter over a layer's own / fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        return FILTER_KEY in self._key_lookup()[0]\n",
+            "        return False\n",
+        )],
+        "test_layers.py",
+        "the filter's key when a layer binds it",
+    )
+
+
+def check_reference_slash_guard_is_real():
+    """Name "/filter" when the reference key is "/".
+
+    The root's reference view is looked at before the filter, so a reference
+    key of "/" keeps the key, and the footer must not offer the filter.
+    """
+    check_revert(
+        "a footer that offers /filter over a reference key of / fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            '        if self.layer_id == "root" and self.tree.reference_key == FILTER_KEY:\n'
+            "            return True\n",
+            "",
+        )],
+        "test_layers.py",
+        "the reference key that is the filter's key",
+    )
+
+
+def check_reference_hint_guard_is_real():
+    """Name the reference view on the root when a layer has taken its key.
+
+    "?" enters the layer, not the reference view, so the footer must not say
+    "? all bindings" there.
+    """
+    check_revert(
+        "a root footer that names a reference view its key does not open fails the layer tests",
+        [(
+            "src/managr/overlay.py",
+            '        if self.layer_id == "root" and self.tree.reference_key and not self.filtering:\n'
+            '            reference = "%s all bindings" % self.tree.reference_key\n',
+            '        if self.layer_id == "root" and not self.filtering:\n'
+            '            reference = "%s all bindings" % (self.tree.reference_key or "?")\n',
+        )],
+        "test_layers.py",
+        "the reference hint when a layer takes its key",
+    )
+
+
+def check_places_title_guard_is_real():
+    """Title the places navigatr "navigatr" again.
+
+    The root calls the navigatr "places", and the breadcrumb says the same
+    word: the one the user reads is the one they are looking for.
+    """
+    check_revert(
+        "a breadcrumb that says navigatr fails the layer tests",
+        [(
+            "src/managr/tree.py",
+            'NAVIGATR_TITLE = "places"\n',
+            'NAVIGATR_TITLE = "navigatr"\n',
+        )],
+        "test_layers.py",
+        "the one title for the places navigatr, read by the root and the breadcrumb",
+    )
 
 
 # -- the shape pass ----------------------------------------------------------

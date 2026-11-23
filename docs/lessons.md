@@ -66,7 +66,7 @@ cursor. `table.one_line` removes both.
 **A check that looks for text has to look at the text the user sees.** The
 breadcrumb's last crumb is highlighted, so escape sequences sit inside the
 words. `live_check.py` and `verify_claims.py` strip them before searching, or
-a check for "layers › navigation" fails on a correct render.
+a check for "managr › navigation" fails on a correct render.
 
 **A badge that outlives its state lies.** The bottom border said `6/41` while
 a value was being typed and no list was on screen: the counters were left over

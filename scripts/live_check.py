@@ -187,7 +187,7 @@ def main():
         print("FAIL: the overlay did not exit cleanly")
         ok = False
     seen = visible(out)
-    if "layers › navigation" not in seen:
+    if "managr › navigation" not in seen:
         print("FAIL: the navigation layer did not render")
         ok = False
     if "focus pane left" not in seen:
@@ -232,7 +232,7 @@ def check_navigatr(ok):
     out, err = run_overlay([b"j"] + [b"j"] * index + [b"\r"])
     seen = visible(out)
 
-    if "layers › navigatr" not in seen:
+    if "managr › places" not in seen:
         print("FAIL: the navigatr did not render")
         ok = False
     if ">" not in seen:
@@ -265,13 +265,13 @@ def check_navigatr(ok):
     out, err = run_overlay([b"j", b"\x1b", b"\x1b"])
     frames = out.split("\x1b[H\x1b[2J")
     last = visible(frames[-1]) if frames else ""
-    # The breadcrumb, not the word: the root lists the navigatr as an
-    # entry, so the word is on the screen even when the overlay is not in
-    # it.
-    if "layers › navigatr" in last:
+    # The breadcrumb, not the word: the root lists the navigatr as its
+    # "places" entry, so the word is on the screen even when the overlay is
+    # not in it.
+    if "managr › places" in last:
         print("FAIL: escape did not leave the navigatr")
         ok = False
-    if "layers" not in last:
+    if "managr" not in last:
         print("FAIL: escape did not go back to the root layer")
         ok = False
 

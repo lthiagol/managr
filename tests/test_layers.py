@@ -167,7 +167,10 @@ class TestTree(unittest.TestCase):
         ids = {item.action for item in self.tree.root.items}
         self.assertIn("layer:nav", ids)
         self.assertIn("layer:panes", ids)
-        self.assertIn("layer:reference", ids)
+        # The reference view is not a row of the root: its key is the
+        # footer's, and the root does not list it as an entry.
+        self.assertNotIn("layer:reference", ids)
+        self.assertEqual(self.tree.reference_key, "?")
 
     def test_layer_entries_are_not_hints(self):
         for item in self.tree.root.items:
@@ -341,7 +344,9 @@ class TestUserOverride(unittest.TestCase):
             tree = tree_mod.build(keymap=fake_keymap(), labels={})
         owners = [item.action for item in tree.root.items if item.key == "?"]
         self.assertEqual(owners, ["layer:mine"])
-        self.assertNotIn("all bindings", [item.desc for item in tree.root.items])
+        # The root does not promise the reference view under the key it gave
+        # the layer, so the footer does not name it either.
+        self.assertEqual(tree.reference_key, "")
         self.assertIn("reference", stderr.getvalue())
         self.assertIn("not reachable", stderr.getvalue())
 
@@ -350,7 +355,7 @@ class TestUserOverride(unittest.TestCase):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         self.assertEqual(tree.reference_key, "y")
         root_keys = [item.key for item in tree.root.items]
-        self.assertIn("y", root_keys)
+        self.assertNotIn("y", root_keys)
         self.assertNotIn("?", root_keys)
 
     def test_the_reference_key_defaults_to_the_bundled_one(self):
@@ -457,8 +462,10 @@ class TestUserOverride(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        # The reference view keeps its key: the agents list is refused it.
         owners = [item.action for item in tree.root.items if item.key == "?"]
-        self.assertEqual(owners, ["layer:reference"])
+        self.assertEqual(owners, [])
+        self.assertEqual(tree.reference_key, "?")
         self.assertIn("not reachable", stderr.getvalue())
 
     def test_a_layer_that_takes_the_navigatr_key_keeps_it(self):
@@ -523,8 +530,7 @@ class TestUserOverride(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        descs = [item.desc for item in tree.root.items]
-        self.assertNotIn("all bindings", descs)
+        self.assertEqual(tree.reference_key, "")
         self.assertIn("cannot be pressed", stderr.getvalue())
 
     def test_the_shipped_keys_are_all_one_character(self):
@@ -715,7 +721,9 @@ class TestUserOverride(unittest.TestCase):
     def test_a_tui_key_that_is_the_reference_key_is_refused(self):
         self._write('[[tui]]\nname = "lazygit"\nkey = "?"\n')
         tree, said = self._build()
-        self.assertEqual(self._root(tree)["?"].action, "layer:reference")
+        # The reference view keeps "?": the lazygit entry is not listed under it.
+        self.assertNotIn("?", self._root(tree))
+        self.assertEqual(tree.reference_key, "?")
         self.assertIn("not reachable", said)
 
     def test_the_old_lazygit_key_setting_is_reported_not_ignored_in_silence(self):
@@ -1000,37 +1008,33 @@ class TestTuiRun(unittest.TestCase):
         self.assertEqual(overlay.message_kind, "err")
         self.assertTrue(overlay.running)
 
-    def test_the_root_footer_names_the_tui_keys_when_it_fits(self):
+    def test_the_root_footer_names_the_reference_key_and_not_the_tui_keys(self):
+        # The tools are in the root's body now, so the footer does not repeat
+        # their keys. The reference view's key is named, because it works here.
         overlay, _ = self._overlay()
         wide = overlay._footer_text(width=80)
-        self.assertIn("l/b/y tui", wide)
-        self.assertIn("L/B/Y split", wide)
-        # The ladder: what does not fit is given up, never cut in half. The
-        # split keys are the last to go, because nobody guesses a shifted key.
-        narrow = overlay._footer_text(width=45)
-        self.assertIn("l/b/y tui · L/B/Y split", narrow)
-        self.assertNotIn("reference", narrow)
-        self.assertNotIn("L/B/Y", overlay._footer_text(width=35))
-        self.assertIn("l/b/y tui", overlay._footer_text(width=35))
-        self.assertNotIn("tui", overlay._footer_text(width=20))
+        self.assertEqual(wide, "esc close · ? all bindings · /filter")
+        self.assertNotIn("tui", wide)
+        self.assertNotIn("split", wide)
+        self.assertEqual(overlay._footer_text(width=35), "esc close · ? all bindings")
+        self.assertEqual(overlay._footer_text(width=20), "esc close")
 
-    def test_the_split_keys_outlast_the_reference_and_filter_hints(self):
-        # Four entries: "l/b/y/k tui" and "L/B/Y/K split" are wide enough
-        # that the reference hint is the narrower one. The split keys still
-        # have to be the last to go.
-        self._layers('[[tui]]\nkey = "k"\nname = "k9s"\ncommand = ["btop"]\n')
+    def test_the_reference_key_is_the_last_hint_the_root_gives_up(self):
+        # "esc close · ? all bindings" is the shortest footer that names the
+        # reference view, and whenever it fits, the "?" is in it.
         overlay, _ = self._overlay()
-        for width in range(30, 80):
+        shortest = "esc close · ? all bindings"
+        for width in range(10, 80):
             text = overlay._footer_text(width=width)
-            if "reference" in text:
-                self.assertIn("split", text, "width %d: %r" % (width, text))
-        self.assertIn("L/B/Y/K split", overlay._footer_text(width=46))
+            if display_width(shortest) <= width:
+                self.assertIn("? all bindings", text, "width %d: %r" % (width, text))
+            self.assertLessEqual(display_width(text), width, "width %d: %r" % (width, text))
 
     def test_every_root_row_has_a_glyph_and_its_label_in_one_column(self):
-        # Every keyed root row takes a glyph, and every label starts in the
-        # same column. The lazygit row once had no glyph, so its icon cell was
-        # blank while the others had one. The label column is a regression
-        # check: the table already pads a blank cell to the glyph width.
+        # Every keyed layer and go-to row takes a glyph, and every label starts
+        # in the same column. The lazygit row once had no glyph, so its icon
+        # cell was blank while the others had one. The tools are cells on a
+        # line of their own (see the tools tests), so each is checked as a cell.
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         overlay = make_overlay(
             tree, FakeSession({}), rows=40, columns=80, layer_id="root", cwd=self.pane_dir
@@ -1039,7 +1043,7 @@ class TestTuiRun(unittest.TestCase):
         label_columns = set()
         glyph_cells = set()
         for item in tree.root.items:
-            if not item.key:
+            if not item.key or item.action in (actions_mod.RUN_TUI, actions_mod.RUN_TUI_SPLIT):
                 continue
             row = next(line for line in lines if line.startswith("│  %s " % item.key))
             head = row[: row.index(item.desc)]
@@ -1049,6 +1053,11 @@ class TestTuiRun(unittest.TestCase):
             label_columns.add(display_width(head))
         self.assertEqual(len(glyph_cells), 1, "the glyph cells are not one width")
         self.assertEqual(len(label_columns), 1, "the labels do not start in one column")
+        screen = "\n".join(lines)
+        for entry in tree.tui:
+            cell = re.search(r"%s  (\S+) %s" % (re.escape(entry.key), re.escape(entry.name)), screen)
+            self.assertIsNotNone(cell, "no cell with a glyph for %r" % entry.name)
+            self.assertEqual(display_width(cell.group(1)), 1, "the tool glyph is not one column")
 
 
 class TestTheShadowingWarning(unittest.TestCase):
@@ -1584,7 +1593,9 @@ class TestOverlayState(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             tree = tree_mod.build(keymap=fake_keymap(), labels={}, definition_path=handle.name)
         overlay = overlay_mod.Overlay(tree, actions_mod.Context(self.FakeClient()))
-        self.assertNotIn("reference", overlay._footer_text())
+        # The footer says "? all bindings" when the key opens the view. Here
+        # "?" enters the layer, so the footer must not name the view at all.
+        self.assertNotIn("all bindings", overlay._footer_text(width=80))
 
     def test_hint_action_does_not_run(self):
         overlay, client = self._overlay()
@@ -1873,7 +1884,7 @@ class TestOverlayFrameHeight(unittest.TestCase):
             visible and visible[0].startswith("╭"),
             "the top border scrolled off the screen: %r" % (visible[:1],),
         )
-        self.assertIn("layers", visible[0], "the breadcrumb is not in the top border")
+        self.assertIn("long", visible[0], "the breadcrumb is not in the top border")
 
     def test_the_bottom_border_is_on_the_screen(self):
         overlay = self._overlay(rows=8)
@@ -5683,16 +5694,15 @@ class TestTheNavigatrEntry(unittest.TestCase):
         item = self._root_item(tree)
         self.assertIsNotNone(item, "the root does not list the navigatr")
         self.assertEqual(item.key, "j")
-        self.assertEqual(item.desc, "navigatr")
+        # The root and the breadcrumb both call the navigatr its places.
+        self.assertEqual(item.desc, "places")
 
     def test_the_navigatr_entry_is_with_the_other_layers(self):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         descs = [item.desc for item in tree.root.items]
-        self.assertIn("navigatr", descs)
-        # Between the layers and the reference view: it is a root entry,
-        # and it reads like the others.
-        self.assertLess(descs.index("custom"), descs.index("navigatr"))
-        self.assertLess(descs.index("navigatr"), descs.index("all bindings"))
+        self.assertIn("places", descs)
+        # After the layers: the root's go-to section is drawn below them.
+        self.assertLess(descs.index("custom"), descs.index("places"))
 
     def test_the_navigatr_entry_is_not_a_hint(self):
         # It is not an action Herdr owns, so it is not a hint row either:
@@ -5909,10 +5919,15 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
         self.assertTrue(footer, "there is no footer")
         self.assertIn("1-9 agent", footer[0])
 
+    def test_the_breadcrumb_says_places(self):
+        overlay, _ = self._overlay(session=AGENTS_SESSION)
+        self._open(overlay)
+        self.assertIn("managr › places", self._screen(overlay))
+
     def test_the_breadcrumb_says_agents(self):
         overlay, _ = self._overlay(session=AGENTS_SESSION)
         self._open_agents(overlay)
-        self.assertIn("layers › agents", self._screen(overlay))
+        self.assertIn("managr › agents", self._screen(overlay))
 
     def test_the_hint_says_what_the_list_is(self):
         overlay, _ = self._overlay(session=AGENTS_SESSION)
@@ -6158,8 +6173,7 @@ class TestTheAgentsEntry(unittest.TestCase):
         self.assertIn("agents", descs)
         # Right after the navigatr: they are the two ways of browsing the
         # session, and the reference view comes last.
-        self.assertLess(descs.index("navigatr"), descs.index("agents"))
-        self.assertLess(descs.index("agents"), descs.index("all bindings"))
+        self.assertLess(descs.index("places"), descs.index("agents"))
 
     def test_the_agents_entry_is_not_a_hint(self):
         # It is not an action Herdr owns, so it is not a hint row either:
@@ -7084,6 +7098,307 @@ class TestCustomLayer(unittest.TestCase):
                     "a line is %d columns wide in a %d column terminal: %r"
                     % (len(plain), columns, line),
                 )
+
+
+# The phrases a layer's hint is made of, as the overlay splits them.
+HINT_FIRST_PHRASE = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
+
+
+class TestTheRootSections(unittest.TestCase):
+    """The root is three titled sections: layers, go to and tools.
+
+    The layers' hints are a column, shortened by whole phrases when the
+    row is narrow; the tools are cells on one line, with their splits
+    explained once in the heading when every split is the key shifted.
+    The widths are the frame's inner columns: the popup's content at
+    56 (a 70% popup on an 80 column terminal) and 77 (the full width).
+    """
+
+    def setUp(self):
+        merge_mod._WARNED.clear()
+        self.addCleanup(merge_mod._WARNED.clear)
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "layers.toml")
+        previous = os.environ.get("HERDR_PLUGIN_CONFIG_DIR")
+        os.environ["HERDR_PLUGIN_CONFIG_DIR"] = self.dir
+        self.addCleanup(
+            lambda: os.environ.__setitem__("HERDR_PLUGIN_CONFIG_DIR", previous)
+            if previous
+            else os.environ.pop("HERDR_PLUGIN_CONFIG_DIR", None)
+        )
+
+    def _write(self, text):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def _tree(self):
+        return tree_mod.build(keymap=fake_keymap(), labels={})
+
+    def _root(self, inner, tree=None, rows=40, keys=()):
+        """(overlay, the content of each frame row) at `inner` columns.
+
+        The frame costs three columns (its two borders and the column the
+        cursor may not use), so the terminal is `inner + 3` columns wide.
+        """
+        overlay = make_overlay(
+            tree or self._tree(), rows=rows, columns=inner + 3, layer_id="root"
+        )
+        for key in keys:
+            overlay.handle(key)
+        lines = screen_of(overlay).split("\r\n")
+        return overlay, [frame_content(line) for line in lines if line.startswith("│")]
+
+    def _find(self, body, key, after=None):
+        """The row that starts with `key`, after the row that contains `after`."""
+        start = 0
+        if after is not None:
+            start = next(i for i, line in enumerate(body) if after in line)
+        for line in body[start:]:
+            if re.match(r"  %s\s" % re.escape(key), line):
+                return line
+        return None
+
+    def _hint_column(self, line, hint):
+        """The column the hint starts in, measured in terminal columns."""
+        first = HINT_FIRST_PHRASE.split(hint)[0]
+        return table_mod.visible_width(line[: line.index(first)])
+
+    def test_the_frame_is_titled_managr(self):
+        overlay = make_overlay(self._tree(), rows=40, columns=59, layer_id="root")
+        self.assertTrue(screen_of(overlay).split("\r\n")[0].startswith("╭─ managr "))
+
+    def test_the_root_has_three_titled_sections_in_order(self):
+        for inner in (56, 77):
+            _, body = self._root(inner)
+            titles = [
+                match.group(1)
+                for match in (re.match(r"  (layers|go to|tools)(\s|$)", line) for line in body)
+                if match
+            ]
+            self.assertEqual(titles, ["layers", "go to", "tools"], "at %d columns" % inner)
+
+    def test_every_row_of_the_root_is_as_wide_as_the_frame(self):
+        for inner in (56, 77):
+            _, body = self._root(inner)
+            for line in body:
+                self.assertEqual(
+                    display_width(line), inner, "%r at %d columns" % (line, inner)
+                )
+
+    def test_the_layers_hints_start_in_one_column(self):
+        tree = self._tree()
+        for inner in (56, 77):
+            _, body = self._root(inner, tree=tree)
+            columns = set()
+            for item in tree.root.items:
+                if not item.is_layer or not item.hint:
+                    continue
+                line = self._find(body, item.key)
+                self.assertIsNotNone(line, "no row for %r" % item.key)
+                columns.add(self._hint_column(line, item.hint))
+            self.assertEqual(len(columns), 1, "the hints are not in one column: %r" % columns)
+
+    def test_a_hint_is_shortened_by_whole_phrases_at_the_narrow_width(self):
+        # At 56 columns the hints have 36 columns between them and the
+        # description. Each one keeps as many whole phrases as fit.
+        _, body = self._root(56)
+        expected = {
+            "n": "move focus between panes, spaces",
+            "p": "split, close, zoom, resize",
+            "w": "create, rename, close and switch",
+            "t": "create, rename, close, switch",
+            "s": "config, notifications",
+            "c": "your own commands",
+        }
+        for key, text in expected.items():
+            line = self._find(body, key)
+            self.assertEqual(line[self._hint_column(line, text):].rstrip(), text, key)
+
+    def test_a_hint_is_whole_at_the_full_width(self):
+        _, body = self._root(77)
+        line = self._find(body, "p")
+        self.assertTrue(line.rstrip().endswith("split, close, zoom, resize and rename"), line)
+
+    def test_a_shortened_hint_never_ends_in_a_cut_word_or_an_ellipsis(self):
+        tree = self._tree()
+        for inner in (30, 40, 56, 77):
+            _, body = self._root(inner, tree=tree)
+            for item in tree.root.items:
+                if not item.is_layer or not item.hint:
+                    continue
+                line = self._find(body, item.key)
+                if line is None or HINT_FIRST_PHRASE.split(item.hint)[0] not in line:
+                    # The hint was dropped whole: there is no cut to check.
+                    continue
+                column = self._hint_column(line, item.hint)
+                shown = line[column:].rstrip()
+                self.assertNotIn("...", shown, "at %d columns" % inner)
+                self.assertTrue(item.hint.startswith(shown), "%r is not a part of %r" % (shown, item.hint))
+                rest = item.hint[len(shown):]
+                self.assertTrue(
+                    rest == "" or rest.startswith((",", " and ")),
+                    "%r is cut in the middle of a phrase at %d columns" % (shown, inner),
+                )
+
+    def test_a_phrase_that_does_not_fit_at_all_drops_the_whole_hint(self):
+        # Four columns cannot hold "split", so the row has no hint: the cut
+        # is whole or not at all.
+        self.assertEqual(overlay_mod._fit_hint("split, close", 4), "")
+        self.assertEqual(overlay_mod._fit_hint("split, close", 5), "split")
+        self.assertEqual(overlay_mod._fit_hint("split, close", 14), "split, close")
+        self.assertEqual(overlay_mod._fit_hint("", 14), "")
+
+    def test_the_phrases_are_dropped_from_the_end_one_at_a_time(self):
+        hint = "split, close, zoom, resize and rename"
+        self.assertEqual(overlay_mod._fit_hint(hint, 40), hint)
+        self.assertEqual(overlay_mod._fit_hint(hint, 26), "split, close, zoom, resize")
+        self.assertEqual(overlay_mod._fit_hint(hint, 25), "split, close, zoom")
+        self.assertEqual(
+            overlay_mod._fit_hint("config, notifications, and what Herdr keeps", 21),
+            "config, notifications",
+        )
+
+    def test_the_tools_are_cells_on_one_line_with_the_split_in_the_heading(self):
+        _, body = self._root(77)
+        line = self._find(body, "l")
+        self.assertIsNotNone(line)
+        self.assertIn("btop", line, "the tools are not on one line")
+        self.assertIn("yazi", line, "the tools are not on one line")
+        self.assertNotIn("split", line, "the cells repeat the split the heading says")
+        heading = next(l for l in body if l.startswith("  tools"))
+        self.assertTrue(heading.rstrip().endswith("shift = in a split"), heading)
+
+    def test_the_tools_wrap_onto_further_lines_whole_cells_only(self):
+        _, body = self._root(20)
+        cells = [line.strip() for line in body if "lazygit" in line or "btop" in line or "yazi" in line]
+        self.assertEqual(len(cells), 3, "a cell was lost or cut: %r" % cells)
+        for cell in cells:
+            self.assertNotIn("...", cell)
+
+    def test_a_split_is_named_in_its_cell_when_it_is_not_the_shifted_key(self):
+        self._write('[[tui]]\nname = "yazi"\nkey = "y"\nsplit_key = "Q"\n')
+        _, body = self._root(77, tree=self._tree())
+        heading = next(l for l in body if l.startswith("  tools"))
+        self.assertNotIn("shift = in a split", heading)
+        line = self._find(body, "l")
+        self.assertIn("L split", line)
+        yazi = next(l for l in body if "yazi" in l)
+        self.assertIn("Q split", yazi)
+
+    def test_a_tool_without_a_split_says_nothing_of_one(self):
+        self._write('[[tui]]\nname = "btop"\nkey = "b"\nsplit_key = ""\n')
+        _, body = self._root(77, tree=self._tree())
+        heading = next(l for l in body if l.startswith("  tools"))
+        self.assertNotIn("shift = in a split", heading)
+        # Only btop's own split is missing: lazygit's and yazi's are still said.
+        self.assertNotIn("B split", "".join(body))
+        self.assertIn("L split", "".join(body))
+
+    def test_the_split_note_is_dropped_for_a_heading_too_narrow_to_hold_it(self):
+        # The note needs 27 columns beside its title ("  tools", two gap
+        # columns, the note and the rule's column). At 26 it is not said, and
+        # the splits are said in the cells, which still fit at this width.
+        _, body = self._root(26)
+        self.assertFalse(any("shift = in a split" in line for line in body))
+        self.assertTrue(any("L split" in line for line in body))
+
+    def test_the_root_footer_names_the_reference_key_and_no_tui_key(self):
+        overlay, _ = self._root(77)
+        self.assertEqual(overlay._footer_text(width=80), "esc close · ? all bindings · /filter")
+
+    def test_the_root_footer_does_not_name_the_filter_key_a_layer_takes(self):
+        # A layer on "/" keeps the key: "/" enters the layer, and the filter
+        # is not started, so the footer must not offer "/filter".
+        self._write('[[layer]]\nid = "mine"\nkey = "/"\ntitle = "mine"\n')
+        overlay, _ = self._root(77, tree=self._tree())
+        self.assertNotIn("/filter", overlay._footer_text(width=80))
+        overlay.handle(overlay_mod.Key("char", "/"))
+        self.assertEqual(overlay.layer_id, "mine")
+
+    def test_inside_a_layer_that_takes_the_filter_key_the_footer_does_not_name_it(self):
+        self._write('[[item]]\nlayer = "panes"\nkey = "/"\naction = "zoom"\n')
+        overlay, _ = self._root(77, tree=self._tree())
+        overlay.handle(overlay_mod.Key("char", "p"))
+        self.assertEqual(overlay._footer_text(width=80), "esc back · ⌫ up")
+
+    def test_a_reference_key_of_slash_is_not_named_as_the_filter(self):
+        # "/" opens the reference view here, because the reference key is
+        # looked at before the filter, so "/filter" would name a key that
+        # does something else.
+        self._write('reference_key = "/"\n')
+        overlay, _ = self._root(77, tree=self._tree())
+        self.assertEqual(overlay._footer_text(width=80), "esc close · / all bindings")
+
+    def test_inside_a_layer_the_footer_names_no_tui_key(self):
+        # `l` resizes a pane inside the panes layer. A footer that named
+        # `l/b/y tui` there would promise a program that the key does not run.
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "p"))
+        footer = overlay._footer_text(width=80)
+        self.assertEqual(footer, "esc back · ⌫ up · /filter")
+        self.assertNotIn("tui", footer)
+        self.assertNotIn("split", footer)
+
+    def test_while_the_filter_is_typed_the_footer_does_not_name_the_reference_key(self):
+        # "?" is a letter of the query while it is being typed.
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        footer = overlay._footer_text(width=80)
+        self.assertIn("esc clear", footer)
+        self.assertNotIn("all bindings", footer)
+
+    def test_the_footer_of_the_input_state_names_only_its_keys(self):
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "p"))
+        overlay.handle(overlay_mod.Key("char", "n"))
+        self.assertIsNotNone(overlay.input_prompt, "rename did not ask for a value")
+        self.assertEqual(overlay._footer_text(width=80), "enter confirm · esc cancel")
+
+    def test_the_breadcrumb_of_a_layer_starts_with_managr(self):
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "p"))
+        self.assertEqual(ANSI.sub("", overlay._breadcrumb()), "managr › panes")
+
+    def test_the_filter_hides_the_tool_cells_that_do_not_match(self):
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        for ch in "btop":
+            overlay.handle(overlay_mod.Key("char", ch))
+        overlay.handle(overlay_mod.Key("enter"))
+        screen = screen_of(overlay)
+        self.assertIn("btop", screen)
+        self.assertNotIn("lazygit", screen)
+        self.assertNotIn("yazi", screen)
+
+    def test_a_section_with_nothing_left_after_the_filter_is_not_drawn(self):
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        for ch in "places":
+            overlay.handle(overlay_mod.Key("char", ch))
+        overlay.handle(overlay_mod.Key("enter"))
+        body = [
+            frame_content(line)
+            for line in screen_of(overlay).split("\r\n")
+            if line.startswith("│")
+        ]
+        titles = [
+            match.group(1)
+            for match in (re.match(r"  (layers|go to|tools)(\s|$)", line) for line in body)
+            if match
+        ]
+        self.assertEqual(titles, ["go to"])
+
+    def test_the_filter_matches_the_hint_of_a_layer(self):
+        overlay, _ = self._root(77)
+        overlay.handle(overlay_mod.Key("char", "/"))
+        for ch in "your own":
+            overlay.handle(overlay_mod.Key("char", ch))
+        overlay.handle(overlay_mod.Key("enter"))
+        screen = screen_of(overlay)
+        self.assertIn("your own commands", screen)
+        self.assertNotIn("navigation", screen)
+
 
 
 if __name__ == "__main__":

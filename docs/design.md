@@ -47,10 +47,28 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
   popup.** A second popup fails with `ui_busy`. We borrow herdr-navigator's
   vocabulary (tree markers, agent status glyphs, in `icons.toml`), not its
   popup.
-- **The root lists the navigatrs and the TUI entries.** A key that does
-  something and is nowhere on the screen cannot be found. The navigatrs' keys
+- **The root is three sections: `layers`, `go to`, `tools`.** A key that does
+  something and is nowhere on the screen cannot be found, so the root lists
+  the navigatrs (under `go to`, the places navigatr titled `places`, and the
+  agents list) and the TUI entries (under `tools`). The navigatrs' keys
   (`navigatr_key`, `agents_key` in `layers.toml`, like `reference_key`) and
-  the TUI entries' keys can be moved by the user.
+  the TUI entries' keys can be moved by the user. A section with nothing in
+  it (after the filter, or with no TUI entries) is not drawn.
+- **The reference view is not a row of the root.** Its key is named in the
+  footer instead, and the body is what the user goes to or runs. The key is
+  read at the root only, so the footer names it only there, and not while the
+  filter is being typed (then `?` is a letter of the query).
+- **The footer names only the keys that work on the screen it is drawn on.**
+  A layer that binds `l` resizes with it, so the footer of a layer never
+  names the tools' keys. A layer that binds `/` keeps it, so there the footer
+  does not name `/filter` either. The input state says what Enter and Escape
+  do, since the other keys are typed into the value.
+- **A layer's hint is a column, shortened by whole phrases.** The hint is the
+  second column of the root's rows, all starting in one column. A hint that
+  does not fit is cut at a comma (or at ` and `), never mid-phrase and never
+  with an ellipsis, and a hint whose first phrase does not fit is dropped.
+  When a root row is too narrow, the hint goes first, then the glyph, and the
+  label is cut last: the label is what the row is for.
 - **A key that cannot be pressed is not listed.** The keyspace is single
   characters (`handle()` compares the typed character), so a two-character
   key is refused with a word on stderr, once (the tree is built once per
@@ -68,7 +86,8 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
   changing the decoding. The same keys scroll while the filter is open: a
   filter that matches thirty rows is still thirty rows.
 - **Rows can be filtered.** `/` opens the filter; the query narrows rows as
-  it is typed, against the description, the key and the chord. `enter` keeps
+  it is typed, against the description, the key, the chord and the hint. A
+  tool's cell is shown when one of its keys or its name matches. `enter` keeps
   it, `esc` clears it. The filter only hides rows, the keys still run. A
   group heading goes when its group has nothing left, and is shown once per
   group, not once per row.
@@ -530,8 +549,11 @@ them.
 - **Every key follows the root's taken-key rule**, on its own: a key a layer
   or another root key already has, or the reference key, is not listed and
   the warning says so; one of the pair can be listed without the other.
-- **The footer is a ladder** (`l/b/y tui`, then `L/B/Y split`, then the
-  `?` and `/` hints): the shifted keys are the ones nobody guesses, so they
-  are the last given up.
+- **The tools are cells, one line for all of them.** A tool is a key and a
+  name, so the `tools` section wraps whole cells onto further lines. The split
+  keys are explained once, in the heading (`shift = in a split`), when every
+  split is its key in upper case. Otherwise each cell says its split
+  (`L split`), and a split that does not fit beside its name is dropped from
+  the cell rather than cut.
 - **`lazygit_key` is gone**: `[[tui]] name = "lazygit"` with a `key` moves it.
   The old setting is reported as unknown, not ignored in silence.

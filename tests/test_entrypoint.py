@@ -152,6 +152,15 @@ class TestTuiPanes(unittest.TestCase):
             self.assertEqual(pane["command"], ["python3", "bin/managr", "tui", name])
         self.assertEqual(set(tuipopup.PANES), set(self.TOOLS))
 
+    def test_the_tool_popups_keep_seventy_percent_whatever_the_overlay_is(self):
+        # The overlay's popup may be shrunk by the user; a tool's popup is its
+        # own pane, and it keeps its size. The pin is on the tools, not on a
+        # ratio with the overlay.
+        panes = self._panes()
+        for name in self.TOOLS:
+            pane = panes["tui-%s" % name]
+            self.assertEqual((pane["width"], pane["height"]), ("70%", "70%"), name)
+
     def _tui(self, name, env_extra, path):
         env = dict(os.environ, PATH=path)
         env.pop("MANAGR_START_DIR", None)
