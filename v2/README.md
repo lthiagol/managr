@@ -116,9 +116,13 @@ herdr plugin action invoke open --plugin managr   # opens it now
 | an item key | run the action |
 | `j` (at the root) | open the places navigatr |
 | `a` (at the root) | open the agents navigatr |
+| `l` (at the root) | run lazygit, in the pane's directory (it takes the terminal until it quits) |
 | `h` `l` (in the places navigatr) | fold / unfold the space the cursor is in |
 | `H` `L` (in the places navigatr) | fold / unfold every space |
 | `r` (in the places navigatr) | start the rearranging: pick a tab or a pane up and put it down |
+| `1`–`9` (in a navigatr) | aim at a space (places) or an agent (agents); `enter` selects |
+| `enter` (in a navigatr) | jump to the row under the cursor; while rearranging, pick up or put down |
+| `d` (carrying a pane) | toggle where it is put down: a split to the right or below |
 | `esc` | clear the filter, else back one level, else close |
 | `⌫` | back one level |
 | `↑` `↓` | scroll a long layer |
@@ -155,19 +159,28 @@ row rather than taking a row of its own: an agent's pane *is* the pane that
 hosts it, so a separate row was a second name for the same destination.
 
 ```
-╭─ layers › navigatr ──────────────────────────────────────────────────────╮
-│  the spaces, tabs and panes of this session                               │
-│  > ▾ → 1 tmp  2 tabs · 2 panes · 1 agent  ◐                               │
-│    ├─ → next-key  1 pane · 1 agent  ◐                                     │
-│    │ └─ → OC | Herdr which-key plugin proposal  opencode  ◐               │
-│    ▾   2 master rewrite  2 tabs · 3 panes · 1 agent  ✓                    │
-╰─ esc back · 1-9 space · enter jump · ↑↓ j/k move · /filter ───────────────╯
+╭─ layers › navigatr 4 spaces · 7 panes ──────────────────────────────────────╮
+│  the spaces, tabs and panes of this session                                 │
+│  > 1 ▾  → tmp  2 tabs · 2 panes · 1 agent                                  │
+│      ├─  → main  1 pane · 1 agent                                          │
+│      │ └─  → OC | tmp  opencode                                           ●│
+│      └─    logs  1 pane · 0 agents                                         │
+│        └─    zsh                                                           │
+│    2 ▸    next-key  1 tab · 1 pane · 1 agent                               │
+│    3 ▸    master rewrite  2 tabs · 3 panes · 1 agent                       │
+│    4 ▸    training-prod  1 tab · 1 pane · 1 agent                          │
+│tmp                                                                          │
+│                                                                             │
+╰─ esc back · 1-9 space · h/l fold · r move · enter jump · ↑↓ j/k move ───────╯
 ```
+
+(A real render at 80 columns, with the space under the cursor open and the
+others folded.)
 
 - A space says how many tabs, panes and agents it holds; a tab says how many
   panes and agents; a pane says which agent is in it.
-- `→` marks the space, tab and pane that are current. A status glyph from the
-  same vocabulary the `all bindings` view uses sits next to the name.
+- `→` marks the space, tab and pane that are current. A pane's status glyph is
+  drawn at the right-hand end of its row.
 - `1`–`9` move the cursor to a **space**, numbered in the order they are
   shown. The number does not jump: it aims, so you can see where you are
   pointing, and `enter` does the selecting — the same as it does for any
@@ -175,9 +188,6 @@ hosts it, so a separate row was a second name for the same destination.
   row you can see, and it follows the filter: a number never points at a
   space that is hidden. Digits typed while filtering are query text, not
   a move.
-- The number is drawn at the **front of the space's name**, not in the tree.
-  Anywhere earlier would push the content out of step with the marker that
-  describes it, and the depth of a row is exactly what the tree is for.
 - The spaces are **folded**: `h` folds the space the cursor is in and `l`
   opens it, `H` folds every space and `L` opens every space. A folded
   space is one row with a `▸` on it, and the rows under it are hidden.
@@ -206,12 +216,17 @@ Every agent in the session, in one flat list, **the ones that want attention
 first**: blocked, then working, then done, then idle, then unknown.
 
 ```
-╭─ layers › agents ─────────────────────────────────────────────────────────╮
-│  every agent in this session, the urgent ones first                       │
-│  > → 1 ◐ working opencode  tmp › next-key                                 │
-│      2 ✓ done opencode  master rewrite › 1                                │
-│      3 ● idle cursor  training-prod › 1                                   │
-╰─ esc back · 1-9 agent · enter jump · ↑↓ j/k move · /filter ───────────────╯
+╭─ layers › agents 4 agents · 1 blocked ──────────────────────────────────────╮
+│  every agent in this session, the urgent ones first                         │
+│  >   1 ◉ blocked cursor                                 training-prod › main│
+│      2 ◐ working opencode                                    next-key › main│
+│      3 ✓ done    opencode                              master rewrite › main│
+│      4 ● idle    opencode                                         tmp › main│
+│                                                                             │
+│                                                                             │
+│training-prod / main / cursor                                                │
+│/home/agent                                                                  │
+╰─ esc back · 1-9 agent · enter jump · ↑↓ j/k move · /filter ─────────────────╯
 ```
 
 - The list is flat: every row is an agent, so there is no tree to draw.
@@ -246,9 +261,10 @@ The rest of the row is quiet, so the status stands out: the counts and the
 location are muted, the row numbers are dimmed, and the kind marker gets
 brighter the deeper the row is.
 
-The status is a **column**: it is drawn at the right-hand end of the row, so
-every status in the list is in the same place and the colours form a band
-you can scan. The row under the cursor is on a **band** of the accent, the
+The status is a **column**, so every status in a list is in the same place
+and the colours form a band you can scan. In the places tree it is drawn at
+the right-hand end of the row; in the agents list it is a column after the
+number. The row under the cursor is on a **band** of the accent, the
 full width of the panel, with its text in the panel's background colour.
 
 The colours come from **your Herdr theme**: the plugin reads Herdr's own
@@ -310,10 +326,11 @@ border says where you are.
 
 What happens when you press a key:
 
-- a **plugin action** is invoked with `plugin.action.invoke`. If that action
-  wants a popup of its own, Herdr refuses with `ui_busy` — a popup is a
-  singleton, and ours is already up — and the overlay says so: *close the
-  overlay first*.
+- a **plugin action** is started with `plugin.action.invoke`. The overlay says
+  *started*, not *ran*: the action runs in its own process, and the invoke
+  returns as soon as that process starts. An action that opens a popup of its
+  own is refused with `ui_busy` while the overlay is up, and that refusal shows
+  only in the plugin log.
 - a **`type = "shell"` command** runs detached, the way Herdr runs it: in the
   background, through `/bin/sh -lc`, from the focused pane's directory. The
   overlay does not wait for it.
@@ -378,7 +395,7 @@ make open          # open the overlay right now
 make live-check    # drive the real overlay against the running Herdr
 make api-check     # check the action map against the running Herdr
 make verify-claims # prove the regression guards are real, by breaking the code
-make test          # 457 tests, no Herdr server needed
+make test          # the test suites, no Herdr server needed
 make check         # lint + test
 ```
 
@@ -410,7 +427,7 @@ scripts/
   live_check.py          drives the real overlay against the running Herdr
   api_check.py           checks the action map against the running Herdr
   verify_claims.py       breaks the code on purpose, to prove the guards
-tests/                   457 tests, including a real-pty run of the overlay
+tests/                   the test suites, including a real-pty run of the overlay
 ```
 
 The suites are discovered, not listed: `make test` globs `tests/test_*.py`,
@@ -439,7 +456,8 @@ the obvious next thing to try.
 
 ## Requirements
 
-Herdr 0.9.0+, `python3` (3.9+, stdlib only), Linux or macOS. Windows is out
+Herdr 0.9.0+. Every API claim here was measured against 0.9.5; older servers
+have not been tested. `python3` (3.9+, stdlib only), Linux or macOS. Windows is out
 of scope: the socket client speaks a Unix domain socket, and Herdr uses a
 named pipe there.
 

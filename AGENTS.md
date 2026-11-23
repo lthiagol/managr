@@ -119,10 +119,11 @@ v2/                   the plugin — the whole of it
     custom.py         the user's commands and other plugins' actions
     visuals.py        the theme: the palette, the glyphs, the accent
     merge.py          one merge rule for every user-editable file
-    data/             layers.toml, visuals.toml, icons.toml, the 0.9.5 schema
+    data/             layers.toml, labels.toml, visuals.toml, icons.toml,
+                      the 0.9.5 schema
   scripts/            configure, live_check, live_workspace_check,
                       verify_claims, api_check
-  tests/              554 tests in 8 suites, including a real-pty run
+  tests/              the test suites, including a real-pty run
 ```
 
 ### How a row is drawn
@@ -148,12 +149,12 @@ The overlay composes every row by hand, because a tree is not a table:
    `check_revert` in `scripts/verify_claims.py` that breaks the code on
    purpose and confirms the suite catches it. A guard that stays green when
    the bug is back proves nothing.
-2. **Change the code**, then `make check` (every suite, on this Python *and*
-   on the system 3.9 — 3.9 is the interpreter with no `tomllib`, so it is the
-   one that exercises the fallback parser).
-3. **`make -C v2 verify-claims`** — 146 guards, each one breaking the code
-   on purpose. It is a **background job** (fifteen minutes; see Commands).
-4. **`make -C v2 live-check`** — the real overlay, driven through a pty
+2. **Change the code**, then `make check` (every suite, on `python3` and on
+   `/usr/bin/python3`. On macOS that is 3.9, the interpreter with no
+   `tomllib`, so it is the one that exercises the fallback parser).
+3. **`make verify-claims`** — the guards, each one breaking the code on
+   purpose. It is a **background job** (fifteen minutes; see Commands).
+4. **`make live-check`** — the real overlay, driven through a pty
    against the running server. A change that only the unit tests see is a
    change that was not tested.
 5. **A review that reads the diff and breaks the code itself**, not one that
@@ -168,7 +169,7 @@ The overlay composes every row by hand, because a tree is not a table:
 ```sh
 make help          # every target
 make test          # the test suites
-make check         # lint + test, on every python
+make check         # lint + test, on python3 and on /usr/bin/python3
 make install       # link, add the binding, reload
 make uninstall     # remove the binding, then unlink
 make status        # a one-screen summary
@@ -176,33 +177,37 @@ make tree          # print the layer tree
 make explain       # the executable actions and the hint rows
 make open          # open the overlay right now, without the keybinding
 make live-check    # drive the real overlay against the running Herdr
-make -C v2 live-workspace-check  # the overlay closes itself when the workspace moves
+make live-workspace-check  # the overlay closes itself when the workspace moves
 make verify-claims # prove the regression guards are real, by breaking the code
 make api-check     # measure the action map against the running Herdr
 ```
 
-**`make -C v2 verify-claims` is a background job.** It is 146 guards, and
-each one copies the whole tree into a scratch directory, breaks the code
+**`make verify-claims` is a background job.** It runs GUARD_COUNT guards,
+and each one copies the whole tree into a scratch directory, breaks the code
 there and runs a suite — so it takes **fifteen minutes**, not three. Run it
 in the background and do something else:
 
 ```sh
-make -C v2 verify-claims > /tmp/guards.log 2>&1 &
+make verify-claims > /tmp/guards.log 2>&1 &
 ```
 
 The output is buffered until the end, so an empty log means it is still
-running, not that it has failed. The line that matters is the last one:
-`146 passed, 0 failed`.
+running, not that it has failed. The line that matters is the last one: it
+must read `N passed, 0 failed`. `0 failed` is what matters.
 
 `make check` is quick enough to run in the foreground (about a minute; the
 pty suite is most of it), and it is the one to run after every change.
 `verify-claims` is the one to run before a change is called done.
 
-Testing a config change without touching the real one:
+Testing a config change without touching the real one. This writes only
+that file: `install` would also link the plugin into the real Herdr and
+reload its server.
 
 ```sh
-make -C v2 install HERDR_CONFIG_PATH=/tmp/test.toml
+make -C v2 config-install HERDR_CONFIG_PATH=/tmp/test.toml
 ```
+
+`config-uninstall`, `config-status` and `print` take the same variable.
 
 ---
 
@@ -217,9 +222,12 @@ four times — `herdr-nextkey`, `herdr-layers`, `herdr-keybar`, `herdr-chord`,
 and now `managr` — and the id is not just a label: it is what a binding in
 `config.toml` names, and what `bin/managr` asks Herdr for. Rename the id and
 the old one has to be *recognised*, not forgotten: `configure.py` keeps the
-earlier qualified ids in `LEGACY_ACTION_IDS` so an upgrade **replaces** the
-binding the old id wrote instead of adding a second one beside it, and the
-uninstall removes both. The same list is what stops the plugin from asking
+earlier qualified ids in `LEGACY_ACTION_IDS` (`herdr-chord`, `herdr-keybar`,
+`herdr-layers`) so an upgrade **replaces** the binding the old id wrote
+instead of adding a second one beside it, and the uninstall removes both.
+`herdr-nextkey` is not in that list. Nothing in the repo records what its
+binding looked like, so whether an upgrade from it leaves a dead binding is
+unverified. The same list is what stops the plugin from asking
 Herdr for a plugin that does not exist — the `layers` → `chord` rename left
 `herdr-layers` in the default and the plugin could not start at all, which
 is why `test_entrypoint.py` now refuses every name the plugin has ever had.
@@ -320,16 +328,16 @@ bare `"\n"` no longer returns the cursor to column 0 and every line starts
 where the previous one ended — a diagonal staircase. Write `"\r\n"`
 explicitly; do not rely on the terminal to translate it.
 
-**A `ps` poll is not a verification method.** The status process lives ~40 ms.
-Polling every 50 ms for 12 s missed it every time, and the obvious conclusion
-— "the server never runs it" — was wrong. Use a command with an observable
-side effect, or nothing.
+**A short-lived process is not seen by polling `ps`.** A process that lives
+~40 ms was missed on every poll, and the conclusion "the server never runs
+it" was wrong. Verify with an observable side effect, or not at all.
 
-**Markers that wrap too much delete the user's data.** The first
-`configure.py` put the marker block *after* `[ui]` and *before* the next
-section, so the block enclosed the user's own `sidebar_collapsed_mode` and
-`status_indicators`. `strip_markers` then deleted them on uninstall. The fix
-was to invert the ownership model: the block contains only lines we added.
+**Markers that wrap too much delete the user's data.** An early
+`configure.py` put the marker block *after* `[ui]`, so the block enclosed the
+user's own `sidebar_collapsed_mode` and `status_indicators`, and uninstall
+deleted them. The fix inverted the ownership: the block contains only lines
+we added, and the mutator rewrites only the fields it wrote. Markers from
+earlier names are still removed (`LEGACY_MARKERS`).
 
 **Be suspicious of a heuristic that rejects valid input.** `_looks_like_binding`
 originally required a value to be a known special key, which silently dropped
@@ -356,10 +364,12 @@ match the file beside it. The scratch copy leaves the `__pycache__`
 directories out.
 
 **Verify claims against the machine, not the README.** The prior-art plugin's
-README said 52 actions; a direct parse of `--default-config` found 39 real
-ones. Do not relay numbers from documentation without running them. The same
-goes for a theme: the plugin's dracula accent was dracula's *pink*, and
-Herdr's own rendering says it is the *purple*.
+README said 52 actions. A parse of `--default-config` on Herdr 0.7.5 found 39.
+Our notes give 34 of the 52 as executable. Neither set was re-measured here,
+and they do not say what they count alike, so re-run before quoting either.
+Do not relay numbers from documentation without running them. The same goes for a theme: the plugin's
+dracula accent was dracula's *pink*, and Herdr's own rendering says it is
+the *purple*.
 
 ---
 
@@ -449,8 +459,9 @@ error colour, working in the theme's yellow — the way Herdr's own sidebar
 draws a busy agent — done in the ok colour, and the quiet ones muted. The
 rest of the row is quiet so the status stands out.
 
-**The status is a column.** It is drawn at the right-hand end of the row,
-so every status in a list is in the same place and the colours form a band
+**The status is a column.** In the places tree it is drawn at the right-hand
+end of the row; in the agents list it is a column after the number. Either
+way every status in a list is in the same place, and the colours form a band
 the eye can scan. It used to sit next to the name, which was right when
 the rows were a pile of ragged text -- out at the right edge, the status was
 forty columns from the thing it described. A column answers that: not a
@@ -491,10 +502,8 @@ owns a private keyspace. The two complement.
 ## What we can do next
 
 **Ship.**
-- The repository has a `.git` and **no commits**. That is the highest-value
-  item by far: nothing is revertible and nothing can be published.
-- Then a public GitHub repo with the `herdr-plugin` topic, which gets it
-  listed in Herdr's marketplace (indexed automatically, ~30 min).
+- A public GitHub repo with the `herdr-plugin` topic, which gets it listed
+  in Herdr's marketplace (indexed automatically, ~30 min).
 - CI on Python 3.9 and 3.13, Linux and macOS. 3.9 matters: it has no
   `tomllib`, so it is the interpreter that exercises the fallback parser.
 

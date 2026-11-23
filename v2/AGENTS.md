@@ -21,9 +21,6 @@ prefix+space  →  layers › panes
                   z   zoom pane          C-a z
 ```
 
-Its sibling, `v1/`, is gone: the ambient status-bar hint it held is covered
-by this popup, which says more than a one-line hint ever could.
-
 ---
 
 ## The three ideas that make it work
@@ -172,9 +169,21 @@ layer -- and neither does an action that fails.
 **The root lists them.** The navigatrs are modes, not layers, but their
 keys are in the root with the other entries, so the user can see that `j`
 and `a` do something: a key that does something and is nowhere on the
-screen is a key the user cannot find. The keys come from `navigatr_key`
-and `agents_key` in `layers.toml`, like `reference_key`, so a user who
-wants them somewhere else moves them there. A layer that binds that key
+screen is a key the user cannot find. The keys come from `navigatr_key`,
+`agents_key` and `lazygit_key` in `layers.toml`, like `reference_key`, so a
+user who wants them somewhere else moves them there.
+
+**`l` runs lazygit, and it is the first child the overlay hands the
+terminal to.** Until it, every action either ran detached or was a socket
+call. lazygit is a full-screen program that needs the terminal cooked and
+to itself, so `_in_terminal` puts the saved terminal settings back for the
+child, takes raw mode up again when the child exits (in a `finally`, so a
+crash cannot leave the keys unechoed), and clears the screen first. It runs
+in the directory the overlay was started from, which is the pane's
+directory, not the plugin's. While the child runs, the overlay ignores
+SIGINT, so ctrl-c reaches lazygit and does not close the overlay; the
+default disposition is put back when the child exits. Without lazygit on
+the `PATH` the key says so and the overlay stays open. A layer that binds that key
 keeps it -- the layer's own binding wins, exactly like the filter's key --
 and then the navigatr is not reachable by it and the root does not list an
 entry that would promise it is.
@@ -276,9 +285,10 @@ current row and the name all start one column after that row's own branch
 marker ends, so the content's column *varies with the depth*. That is the
 invariant the tests hold.
 
-**The status is a column, not a decoration.** The status glyph is drawn at
-the right-hand end of the row, so every status in a list is in the same
-place and the colours form a band the eye can scan. Herdr's own navigation
+**The status is a column, not a decoration.** In the places tree the status
+glyph is drawn at the right-hand end of the row; in the agents list the
+status word is a column after the number. Either way every status in a list
+is in the same place, and the colours form a band the eye can scan. Herdr's own navigation
 surface does the same, and it is why the status is in a column rather than
 floating in the middle of a row: a column says "this is the status of
 whatever is in this row" once, for the whole list.
@@ -618,8 +628,9 @@ Herdr:
 executor in the same change.
 
 **Note the API moved under us.** The prior-art plugin
-(`cowboyvang/herdr-which-key`) targeted Herdr 0.7.5 and found only 34 of 52
-actions executable. On 0.9.5 there are `pane.copy_motion`, `pane.copy_search`,
+(`cowboyvang/herdr-which-key`) was written against Herdr 0.7.5, where not all
+of its actions were executable. The figures are in the root `AGENTS.md`
+lessons. On 0.9.5 there are `pane.copy_motion`, `pane.copy_search`,
 `pane.selection.read`, `pane.edit_scrollback` and `pane.clear` — copy mode
 *is* drivable now. Do not trust any action list that predates 0.9.
 
@@ -647,7 +658,9 @@ Two flags on every action:
 
 `scripts/api_check.py` checks the whole map against the running server's
 schema and reports every action: which method it uses, whether it was
-executed or only schema-checked, and the result. It also searches the schema
+executed or only schema-checked, and the result. Nested objects are checked
+too, so a bad field in `pane.move`'s destination is reported as a field of
+the destination. It also searches the schema
 for a method for each hint row, so *"there is no socket method for this"* is
 a measurement and not a claim. The probe **does not change the user's
 session**: it closes nothing, creates nothing, splits nothing and starts no
@@ -708,12 +721,10 @@ tests/
 The suites are **discovered**, not listed: `make test` globs
 `tests/test_*.py`, so a new file is picked up by the next run.
 
-`keymap.py`, `tomlite.py` and `merge.py` used to be copies of v1's. They are
-not copies any more: v1 is gone, and these three are the only owners of their
-behaviour. They were copies because a Herdr plugin is a self-contained
-directory with its manifest at its root, and `plugin link` points at that
-directory -- sharing would have meant one plugin depending on another, which
-the manifest cannot express.
+`keymap.py`, `tomlite.py` and `merge.py` are not shared with any other
+plugin. A Herdr plugin is a self-contained directory with its manifest at its
+root, and sharing code would mean one plugin depending on another, which the
+manifest cannot express.
 
 ---
 
@@ -730,21 +741,23 @@ make live-check    # drive the real overlay against the running Herdr
 make live-workspace-check  # the overlay closes itself when the workspace moves
 make api-check     # check the action map against the running Herdr
 make verify-claims # prove the regression guards are real, by breaking the code
-make test          # 554 tests, no Herdr server needed
+make test          # the test suites, no Herdr server needed
 make check         # lint + test
 ```
 
-**`make verify-claims` is a background job.** It is 146 guards, and each one
-copies the whole tree into a scratch directory, breaks the code there and
-runs a suite — so it takes **fifteen minutes**. Run it in the background:
+**`make verify-claims` is a background job.** Each guard copies the whole
+tree into a scratch directory, breaks the code there and runs a suite — so
+the run takes **fifteen minutes**. The count of guards is in the root
+`AGENTS.md`. Run it in the background:
 
 ```sh
 make verify-claims > /tmp/guards.log 2>&1 &
 ```
 
 The output is buffered until the end, so an empty log means it is still
-running, not that it has failed. The line that matters is the last one:
-`146 passed, 0 failed`. `make check` is the quick one — about a minute, the
+running, not that it has failed. The line that matters is the last one: it
+must read `N passed, 0 failed`. `0 failed` is what matters. `make check` is
+the quick one — about a minute, the
 pty suite is most of it — and it is the one to run after every change.
 
 The guards' revert strings are pinned to the source they break. A change to
@@ -1049,7 +1062,7 @@ navigation" fails on a rendering that is perfectly correct.
 candidates, and an unreadable one was refused with a `break`, so a perfectly
 readable candidate *after* it was never tried: a user with an unreadable
 `theme.custom.accent` and dracula got the built-in cyan instead of dracula's
-pink. A refusal skips the candidate and says so.
+purple. A refusal skips the candidate and says so.
 
 **A setting that is ignored must say so.** `icon = true` is not `icons =
 true`, and the misspelled key was merged into the settings and then never
@@ -1108,7 +1121,7 @@ went with them, so the row you are on was not marked at all. The glyphs
 are decoration; the marker says which row you are on.
 
 **The kind of a row is not decoration either.** The glyphs are the only
-thing that says a row is a space, a tab, a pane or an agent, and the
+thing that says a row is a space, a tab or a pane, and the
 tree's own shape does not say it. With the glyphs off the rows were
 indistinguishable, so the kind has a word as well.
 
@@ -1119,10 +1132,6 @@ them. The tree converged instead of opening outward, and the eye had to
 join the marker up with the content. A tree's rows are composed one by
 one: the marker and the content it marks move together, and the content's
 column varies with the depth.
-
-**A status that is not next to its label is not next to its row.** The
-agent's status was a column of its own, right-aligned to the frame: forty
-columns away from the name of the pane it belongs to.
 
 **Escape has to mean one thing at a time.** In the navigatr `esc` left
 the navigatr even with a filter in force, while everywhere else it
@@ -1264,9 +1273,8 @@ version of this plugin used `prefix+?` and moved the native panel to
 `prefix+shift+?`, which created exactly that collision. `prefix+space` needs
 no shift, is the same on every layout, and leaves the native help alone.
 
-**Colour works here.** A popup is a real terminal, so ANSI works. (It would
-not in Herdr's status area: Herdr strips ANSI from a status entry, which is
-why the sibling plugin that lived there could not be coloured.)
+**Colour works here.** A popup is a real terminal, so ANSI works. (Herdr's
+status area strips ANSI and renders one line, so it could not be coloured.)
 
 ---
 
@@ -1278,7 +1286,7 @@ derived from it, and the glyphs.
 **The accent is the user's own.** It comes from Herdr's theme, in this order:
 the plugin's own `accent` setting, Herdr's `theme.custom.accent`, Herdr's
 `ui.accent`, the plugin's `theme` setting, and Herdr's `theme.name`. A user
-who runs dracula gets dracula's pink without configuring anything. The rest
+who runs dracula gets dracula's purple without configuring anything. The rest
 of the palette is derived from it -- the chords are a dimmed variant, the
 hints a muted one -- so the overlay reads as one hue instead of a mix of
 cyan and magenta.
@@ -1286,7 +1294,7 @@ cyan and magenta.
 **The candidates are a chain, not a queue.** An accent that cannot be read is
 refused and the chain goes on, because a readable candidate later in the list
 is better than the built-in one: a user with an unreadable
-`theme.custom.accent` and dracula still gets dracula's pink. The refusal is
+`theme.custom.accent` and dracula still gets dracula's purple. The refusal is
 reported on stderr, once.
 
 **The background is unknown, so the accent is checked.** The popup is drawn
