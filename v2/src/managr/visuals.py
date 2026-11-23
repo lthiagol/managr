@@ -170,7 +170,7 @@ KNOWN_SETTINGS = ("accent", "icons", "frame", "theme")
 # that is not one of these is dropped with a word; the glyph *names* inside
 # a section are free, because a user may add a glyph for a layer of their
 # own.
-KNOWN_ICON_SECTIONS = ("layer", "group", "kind", "marker", "status")
+KNOWN_ICON_SECTIONS = ("layer", "action", "group", "kind", "marker", "status")
 
 # Where the settings and the glyphs live.
 SETTINGS_FILE = "visuals.toml"
@@ -594,6 +594,12 @@ class Visuals:
         if not self.use_icons:
             return ""
         return self.icons.get("layer", {}).get(layer_id, "")
+
+    def action_icon(self, action):
+        """The glyph for an action the root lists, or ""."""
+        if not self.use_icons:
+            return ""
+        return self.icons.get("action", {}).get(action, "")
 
     def group_icon(self, group):
         """The glyph for a group in the reference view, or ""."""

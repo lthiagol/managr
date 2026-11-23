@@ -1,4 +1,4 @@
-"""Reconstruct the effective Herdr keymap (v2 copy of the v1 engine).
+"""Reconstruct the effective Herdr keymap.
 
 Herdr exposes no API for the resolved keymap. There is no `keys.*` socket method
 and no CLI subcommand that prints it, so the only way to know which bindings are

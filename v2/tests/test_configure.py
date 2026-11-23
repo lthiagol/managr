@@ -1,7 +1,7 @@
 """Tests for the v2 config mutator (the `[[keys.command]]` binding).
 
-Same reason as v1: this edits a file the user cares about, so "does it put
-their other custom commands back exactly" needs a test, not a hope.
+This edits a file the user cares about, so "does it put their other custom
+commands back exactly" needs a test, not a hope.
 
 Run: python3 tests/test_configure.py
 """

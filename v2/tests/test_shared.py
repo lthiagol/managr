@@ -181,6 +181,11 @@ class TestTheDeadCode(unittest.TestCase):
                 or layer_id in modes,
                 "the glyph %r has no layer" % layer_id,
             )
+        # An action the root lists has a glyph in its own section, named by
+        # the action: the lazygit row is one, and nothing else has one.
+        root_actions = [item.action for item in built.root.items if item.executable]
+        for action in icons.get("action", {}):
+            self.assertIn(action, root_actions, "the glyph %r is for no root action" % action)
 
 
 class TestTheInternalActions(unittest.TestCase):

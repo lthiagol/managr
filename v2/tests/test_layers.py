@@ -721,6 +721,30 @@ class TestLazygitRun(unittest.TestCase):
         self.assertIn("l lazygit", overlay._footer_text(width=80))
         self.assertNotIn("lazygit", overlay._footer_text(width=30))
 
+    def test_every_root_row_has_a_glyph_and_its_label_in_one_column(self):
+        # Every keyed root row takes a glyph, and every label starts in the
+        # same column. The lazygit row once had no glyph, so its icon cell was
+        # blank while the others had one. The label column is a regression
+        # check: the table already pads a blank cell to the glyph width.
+        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        overlay = make_overlay(
+            tree, FakeSession({}), rows=40, columns=80, layer_id="root", cwd=self.pane_dir
+        )
+        lines = [line for line in screen_of(overlay).split("\r\n") if line]
+        label_columns = set()
+        glyph_cells = set()
+        for item in tree.root.items:
+            if not item.key:
+                continue
+            row = next(line for line in lines if line.startswith("│  %s " % item.key))
+            head = row[: row.index(item.desc)]
+            cell = head[len("│  ") + len(item.key) :]
+            self.assertTrue(cell.strip(), "no glyph in the root row %r" % row)
+            glyph_cells.add(display_width(cell))
+            label_columns.add(display_width(head))
+        self.assertEqual(len(glyph_cells), 1, "the glyph cells are not one width")
+        self.assertEqual(len(label_columns), 1, "the labels do not start in one column")
+
 
 class TestTheShadowingWarning(unittest.TestCase):
     """The warning about a shadowed navigatr key is printed once.

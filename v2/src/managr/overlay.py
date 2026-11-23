@@ -2365,6 +2365,10 @@ class Overlay:
             # One glyph per layer, on the entry that enters it -- and one
             # for the navigatr, which the root lists as well.
             icon = self.visuals.layer_icon(item.action.split(":", 1)[1])
+        elif item.action == tree_mod.LAZYGIT_ACTION:
+            # Every root row takes a glyph: an action with none would leave
+            # its icon cell blank.
+            icon = self.visuals.action_icon(item.action)
         chord = (
             "%s%s%s" % (self.palette.chord, item.chord, self.palette.reset)
             if item.chord

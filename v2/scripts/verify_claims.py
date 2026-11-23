@@ -2679,6 +2679,24 @@ def check_api_parameter_guard_is_real():
     )
 
 
+def check_split_list_guard_is_real():
+    """Give the navigatr its own copy of the split directions.
+
+    The placeholder and the navigatr both read SPLIT_DIRECTIONS, and a copy
+    in one module can get a value the other never sees: the placeholder then
+    sends a split that api_check never measured.
+    """
+    check_revert(
+        "a navigatr copy of the split directions fails the api tests",
+        [(
+            "src/managr/navigatr.py",
+            "SPLIT_DIRECTIONS = actions_mod.SPLIT_DIRECTIONS",
+            'SPLIT_DIRECTIONS = ("right", "down", "left")',
+        )],
+        "test_api_check.py",
+        "the split directions",
+    )
+
 def check_unreachable_guard_is_real():
     """Forget that a method Herdr has is not a way into copy mode.
 
@@ -3186,6 +3204,7 @@ def main():
     check_wide_character_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()
+    check_split_list_guard_is_real()
     check_unreachable_guard_is_real()
     check_custom_layer_guard_is_real()
     check_custom_fetch_guard_is_real()

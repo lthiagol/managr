@@ -29,6 +29,11 @@ navigatr = ""
 # (panes/pane, tabs/tab, spaces/workspace).
 agents = ""
 
+[action]
+# An action the root lists with the others, and so a glyph of its own: every
+# row in the root has one. Named by the action, not by a layer.
+run_lazygit = ""
+
 [group]
 # One glyph per group in the "all bindings" view.
 pane = ""

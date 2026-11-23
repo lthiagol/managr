@@ -1,10 +1,8 @@
 """The one merge rule for every user-editable file.
 
-Four files in this repository can be edited by the user: `bar.toml` in v1,
-and `layers.toml`, `visuals.toml` and `icons.toml` in v2. They used to be
-merged four different ways -- one silently, one per key, one per section,
-one replacing the items -- and a setting that was misspelled was ignored
-in silence in three of them.
+Three files are edited by the user: `layers.toml`, `visuals.toml` and
+`icons.toml`. Each is merged over its bundled copy here, by the same rules,
+so a setting is not merged one way in one file and another way in the next.
 
 **The rule.**
 
@@ -26,10 +24,8 @@ in silence in three of them.
 A setting that is ignored in silence looks exactly like a setting that did
 not work, so an unknown one is always reported.
 
-This module is copied into both plugins, like `tomlite.py` and `keymap.py`:
-a Herdr plugin is a self-contained directory, and the manifest cannot say
-that one plugin depends on another. `make check-sync` keeps the copies in
-step.
+The plugin is one directory, so this module is imported from `src/` like the
+rest of it; the manifest cannot say that one plugin depends on another.
 """
 
 import sys
