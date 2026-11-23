@@ -11,14 +11,15 @@ again on the new one.
 
 import os
 import pty
-import re
 import select
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+from support import ANSI  # noqa: E402
+from managr.client import HerdrClient, default_socket_path  # noqa: E402
 
 DRIVER = r'''
 import os, sys
@@ -41,32 +42,16 @@ sys.stderr.flush()
 
 
 def socket_call(method, params=None):
-    import json
-    import socket as socket_mod
-
-    path = os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(
-        "~/.config/herdr/herdr.sock"
-    )
-    sock = socket_mod.socket(socket_mod.AF_UNIX, socket_mod.SOCK_STREAM)
-    sock.settimeout(5)
-    sock.connect(path)
+    """The `result` of one socket call. A rejected call raises HerdrError."""
+    client = HerdrClient(default_socket_path())
     try:
-        sock.sendall(
-            (json.dumps({"id": "live", "method": method, "params": params or {}}) + "\n").encode()
-        )
-        buf = b""
-        while b"\n" not in buf:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        return json.loads(buf.decode().split("\n")[0])
+        return client.call(method, params)
     finally:
-        sock.close()
+        client.close()
 
 
 def current():
-    result = socket_call("pane.current").get("result") or {}
+    result = socket_call("pane.current") or {}
     pane = result.get("pane") or {}
     return pane.get("workspace_id"), pane.get("tab_id")
 

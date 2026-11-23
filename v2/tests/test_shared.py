@@ -17,8 +17,6 @@ either a bug or a leftover.
 Run: python3 tests/test_shared.py
 """
 
-import contextlib
-import io
 import os
 import shutil
 import sys
@@ -35,14 +33,7 @@ from managr import keymap as km  # noqa: E402
 from managr import merge as merge_mod  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
-
-
-def stderr_of(call, *args, **kwargs):
-    """What `call` writes to stderr."""
-    buffer = io.StringIO()
-    with contextlib.redirect_stderr(buffer):
-        call(*args, **kwargs)
-    return buffer.getvalue()
+from support import stderr_of  # noqa: E402
 
 
 class TestTheConfigDir(unittest.TestCase):

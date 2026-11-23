@@ -8,30 +8,18 @@ running session.
     python3 scripts/live_check.py
 """
 
-import json
 import os
-import pty
-import re
-import select
-import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
-# The escape sequences the overlay writes.
-#
-# The checks below are about what the user *sees*, and the overlay is now
-# coloured: the accent comes from the user's own Herdr theme, and the
-# breadcrumb's last crumb is highlighted. So the colour is stripped before
-# anything is searched for, otherwise a check for a piece of text fails
-# because of an escape sequence in the middle of it.
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
-
-def visible(text):
-    """`text` without the escape sequences: what the terminal shows."""
-    return ANSI.sub("", text)
+# The checks below are about what the user *sees*, and the overlay is
+# coloured, so `visible` strips the colour before anything is searched for.
+from support import run_in_pty, visible  # noqa: E402
+from managr.client import HerdrClient, default_socket_path  # noqa: E402
 
 DRIVER = r'''
 import os, sys
@@ -64,37 +52,22 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
 
 
 def socket_call(method, params=None):
-    import socket as socket_mod
-
-    path = os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(
-        "~/.config/herdr/herdr.sock"
-    )
-    sock = socket_mod.socket(socket_mod.AF_UNIX, socket_mod.SOCK_STREAM)
-    sock.settimeout(5)
-    sock.connect(path)
+    """The `result` of one socket call. A rejected call raises HerdrError."""
+    client = HerdrClient(default_socket_path())
     try:
-        sock.sendall(
-            (json.dumps({"id": "live", "method": method, "params": params or {}}) + "\n").encode()
-        )
-        buf = b""
-        while b"\n" not in buf:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        return json.loads(buf.decode().split("\n")[0])
+        return client.call(method, params)
     finally:
-        sock.close()
+        client.close()
 
 
 def focused_pane():
-    result = socket_call("pane.current")
-    return (result.get("result") or {}).get("pane", {}).get("pane_id")
+    result = socket_call("pane.current") or {}
+    return (result.get("pane") or {}).get("pane_id")
 
 
 def focused_workspace():
-    result = socket_call("workspace.list")
-    spaces = (result.get("result") or {}).get("workspaces", [])
+    result = socket_call("workspace.list") or {}
+    spaces = result.get("workspaces") or []
     for space in spaces:
         if space.get("focused"):
             return space.get("workspace_id")
@@ -119,8 +92,7 @@ def focused_workspace_row():
     from managr import navigatr as navigatr_mod
 
     def listing(method, key):
-        result = socket_call(method)
-        payload = result.get("result") or {}
+        payload = socket_call(method) or {}
         return payload.get(key) or []
 
     rows = navigatr_mod.build(
@@ -140,55 +112,34 @@ def focused_workspace_row():
 
 
 def run_overlay(keys, timeout=25.0):
-    master, slave = pty.openpty()
-    try:
-        import fcntl
-        import struct
-        import termios
+    """Run the overlay against the live server; return (output, stderr).
 
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-    except Exception:
-        pass
+    The window is the size of a popup, and the keys are sent slowly: each
+    one waits for the frame before it to be drawn.
 
-    proc = subprocess.Popen(
-        [sys.executable, "-c", DRIVER],
-        stdin=slave,
-        stdout=slave,
-        stderr=subprocess.PIPE,
-        cwd=ROOT,
-        close_fds=True,
-    )
-    os.close(slave)
-
-    output = b""
+    The deadline stops the keys, not the read: a long run of keys is cut
+    short at `timeout`, and no output is read after the last key.
+    """
     deadline = time.time() + timeout
-    time.sleep(1.0)
-    for key in keys:
-        if time.time() > deadline:
-            break
-        try:
-            os.write(master, key)
-        except OSError:
-            break
-        time.sleep(0.7)
-        while select.select([master], [], [], 0.05)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            output += chunk
 
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5)
-    os.close(master)
-    stderr = proc.stderr.read().decode("utf-8", "replace")
-    proc.stderr.close()
-    return output.decode("utf-8", "replace"), stderr
+    def paced():
+        for key in keys:
+            if time.time() > deadline:
+                break
+            yield key
+
+    output, stderr, _during, _after = run_in_pty(
+        [sys.executable, "-c", DRIVER],
+        paced(),
+        rows=30,
+        columns=100,
+        timeout=10.0,
+        pre_wait=1.0,
+        key_gap=0.7,
+        tail=0,
+        cwd=ROOT,
+    )
+    return output, stderr
 
 
 def check_no_op_feedback(before, after, output):
@@ -213,9 +164,7 @@ def check_no_op_feedback(before, after, output):
 
 
 def main():
-    socket_path = os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(
-        "~/.config/herdr/herdr.sock"
-    )
+    socket_path = default_socket_path()
     if not os.path.exists(socket_path):
         print("SKIP: no herdr socket at %s" % socket_path)
         return 0

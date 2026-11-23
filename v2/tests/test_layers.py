@@ -16,7 +16,6 @@ import shutil
 import tempfile
 import sys
 import time
-import unicodedata
 import unittest
 from unittest import mock
 
@@ -31,27 +30,17 @@ from managr import overlay as overlay_mod  # noqa: E402
 from managr import tomlite  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
-
-# The escape sequences the overlay writes. The checks look at the text the
-# terminal shows, not at the bytes.
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+from support import (  # noqa: E402
+    ANSI,
+    after_scroll,
+    display_width,
+    make_overlay,
+    render_raw,
+    screen_of,
+)
 
 # The colour runs: the escape sequences that open and close a style.
 STYLE = re.compile(r"\x1b\[([0-9;]*)m")
-
-
-def display_width(text):
-    """The width of a line in terminal columns.
-
-    Measured here rather than with the renderer's own function: a test
-    that asks the code under test how wide its own output is proves
-    nothing. A character is not a column -- a CJK title is one character
-    and two columns -- so `len()` under-counts a row that holds one.
-    """
-    plain = ANSI.sub("", text)
-    return sum(
-        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in plain
-    )
 
 
 def styled_runs(line):
@@ -154,22 +143,6 @@ def style_before(line, text):
     if text in line[position:]:
         return style
     return ""
-
-
-def after_scroll(lines, rows):
-    """What the terminal shows after the overlay wrote `lines`.
-
-    Every line the overlay writes ends with a newline, so the cursor ends
-    up on the row *after* the last line. When that row is past the bottom
-    of the screen, the terminal scrolls by one row and the top line goes
-    off the top.
-
-    A test that only looks at the bytes the overlay wrote cannot see
-    this: the frame is all there, and it is the terminal that scrolls.
-    """
-    if len(lines) >= rows:
-        return lines[len(lines) - rows + 1 :]
-    return lines
 
 
 def fake_keymap():
@@ -705,10 +678,9 @@ class TestLazygitRun(unittest.TestCase):
 
     def _overlay(self, cwd=None):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        context = actions_mod.Context(
-            FakeSession({}), cwd=self.pane_dir if cwd is None else cwd
+        return make_overlay(
+            tree, FakeSession({}), cwd=self.pane_dir if cwd is None else cwd
         )
-        return overlay_mod.Overlay(tree, context)
 
     def test_lazygit_runs_in_the_panes_directory(self):
         overlay = self._overlay()
@@ -1185,8 +1157,10 @@ class TestOverlayState(unittest.TestCase):
     def _overlay(self):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = self.FakeClient()
-        context = actions_mod.Context(client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1")
-        return overlay_mod.Overlay(tree, context), client
+        overlay = make_overlay(
+            tree, client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1"
+        )
+        return overlay, client
 
     def test_entering_a_layer(self):
         overlay, _ = self._overlay()
@@ -1341,18 +1315,13 @@ class TestOverlayScrolling(unittest.TestCase):
         return tree_mod.Tree(layers={"long": layer}, root=root)
 
     def _overlay(self, rows=12, columns=80, count=40):
-        overlay = overlay_mod.Overlay(self._tree(count), actions_mod.Context(None))
-        overlay._size = lambda: (columns, rows)
-        overlay.layer_id = "long"
-        overlay.stack = ["long"]
-        return overlay
+        return make_overlay(
+            self._tree(count), rows=rows, columns=columns, layer_id="long"
+        )
 
     def _screen(self, overlay):
         """What is on screen right now, without the escape sequences."""
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return ANSI.sub("", out.getvalue())
+        return screen_of(overlay)
 
     def test_the_last_item_can_be_reached(self):
         overlay = self._overlay()
@@ -1544,11 +1513,7 @@ class TestOverlayFrameHeight(unittest.TestCase):
         ]
         root = tree_mod.Layer(id="root", title="layers")
         tree = tree_mod.Tree(layers={"long": layer}, root=root)
-        overlay = overlay_mod.Overlay(tree, actions_mod.Context(None))
-        overlay._size = lambda: (columns, rows)
-        overlay.layer_id = "long"
-        overlay.stack = ["long"]
-        return overlay
+        return make_overlay(tree, rows=rows, columns=columns, layer_id="long")
 
     def _lines(self, overlay):
         out = io.StringIO()
@@ -1603,19 +1568,16 @@ class TestOverlayFiltering(unittest.TestCase):
 
     def _overlay(self):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
-        context = actions_mod.Context(
+        return make_overlay(
+            tree,
             self.FakeClient(),
             workspace_id="w1",
             tab_id="w1:t1",
             pane_id="w1:p1",
         )
-        return overlay_mod.Overlay(tree, context)
 
     def _screen(self, overlay):
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return ANSI.sub("", out.getvalue())
+        return screen_of(overlay)
 
     def _type(self, overlay, text):
         for char in text:
@@ -1929,17 +1891,10 @@ class TestOverlayInputState(unittest.TestCase):
         )
         root = tree_mod.Layer(id="root", title="layers")
         tree = tree_mod.Tree(layers={"long": layer}, root=root)
-        overlay = overlay_mod.Overlay(tree, actions_mod.Context(None))
-        overlay._size = lambda: (columns, rows)
-        overlay.layer_id = "long"
-        overlay.stack = ["long"]
-        return overlay
+        return make_overlay(tree, rows=rows, columns=columns, layer_id="long")
 
     def _screen(self, overlay):
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return ANSI.sub("", out.getvalue())
+        return screen_of(overlay)
 
     def test_the_position_is_not_shown_while_a_value_is_being_typed(self):
         overlay = self._overlay()
@@ -2000,15 +1955,6 @@ class TestOverlayLayout(unittest.TestCase):
     proves nothing.
     """
 
-    ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
-    def display_width(self, text):
-        plain = self.ANSI.sub("", text)
-        return sum(
-            2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-            for char in plain
-        )
-
     def _layer(self, items):
         layer = tree_mod.Layer(id="demo", title="demo")
         layer.items = items
@@ -2048,7 +1994,7 @@ class TestOverlayLayout(unittest.TestCase):
     def _column_of(self, out, needle):
         """The column `needle` starts at, in the row that holds it."""
         for line in out.split("\r\n"):
-            plain = self.ANSI.sub("", line)
+            plain = ANSI.sub("", line)
             if needle in plain:
                 return plain.index(needle)
         return -1
@@ -2056,7 +2002,7 @@ class TestOverlayLayout(unittest.TestCase):
     def _row_with(self, out, needle):
         """The row that holds `needle`, or "" when there is none."""
         for line in out.split("\r\n"):
-            plain = self.ANSI.sub("", line)
+            plain = ANSI.sub("", line)
             if needle in plain:
                 return plain
         return ""
@@ -2093,15 +2039,15 @@ class TestOverlayLayout(unittest.TestCase):
             out = self._render(self._layer(self._items()), columns=columns)
             for line in out.split("\r\n"):
                 self.assertLessEqual(
-                    self.display_width(line),
+                    display_width(line),
                     columns - 1,
                     "a line is %d columns wide in a %d column terminal: %r"
-                    % (self.display_width(line), columns, line),
+                    % (display_width(line), columns, line),
                 )
 
     def test_a_narrow_terminal_drops_the_chord_and_keeps_the_description(self):
         out = self._render(self._layer(self._items()), columns=24)
-        plain = self.ANSI.sub("", out)
+        plain = ANSI.sub("", out)
         self.assertNotIn("C-a h", plain)
         self.assertIn("focus pane left", plain)
 
@@ -2148,7 +2094,7 @@ class TestOverlayLayout(unittest.TestCase):
                 "the chord was dropped at %d columns: %r" % (columns, row),
             )
             # Whatever else is dropped, a note never outlives its chord.
-            for line in self.ANSI.sub("", out).split("\r\n"):
+            for line in ANSI.sub("", out).split("\r\n"):
                 if "press this in herdr" in line:
                     self.assertIn(
                         "C-a",
@@ -2166,10 +2112,10 @@ class TestOverlayLayout(unittest.TestCase):
             out = self._render_input("space name", "b" * 60, columns=columns)
             for line in out.split("\r\n"):
                 self.assertLessEqual(
-                    self.display_width(line),
+                    display_width(line),
                     columns - 1,
                     "a line is %d columns wide in a %d column terminal: %r"
-                    % (self.display_width(line), columns, line),
+                    % (display_width(line), columns, line),
                 )
 
     def test_control_characters_in_user_data_cannot_break_the_terminal(self):
@@ -2190,7 +2136,7 @@ class TestOverlayLayout(unittest.TestCase):
         # No bare newline: the overlay writes CRLF and nothing else.
         self.assertNotIn("\n", out.replace("\r\n", ""))
         # No raw escape: what is left after the known sequences is text.
-        plain = self.ANSI.sub("", out)
+        plain = ANSI.sub("", out)
         self.assertNotIn("\x1b", plain, "a raw escape reached the terminal")
         self.assertNotIn("\x0b", out)
         self.assertNotIn("\x0c", out)
@@ -2566,26 +2512,35 @@ class NavigatrTestCase(unittest.TestCase):
     def _overlay(self, session=None, error=None, rows=24, columns=80):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = FakeSession(session, error)
-        context = actions_mod.Context(
-            client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1"
+        overlay = make_overlay(
+            tree,
+            client,
+            rows=rows,
+            columns=columns,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
         )
-        overlay = overlay_mod.Overlay(tree, context)
-        overlay._size = lambda: (columns, rows)
         return overlay, client
 
     def _overlay_without_icons(self, session=None, rows=24, columns=80):
         """An overlay with `icons = false`: no Nerd Font glyphs."""
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = FakeSession(session)
-        context = actions_mod.Context(
-            client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1"
-        )
         palette = visuals_mod.Palette(visuals_mod.parse_colour("#5fd7ff"))
         visuals = visuals_mod.Visuals(
             {"icons": False, "frame": True}, visuals_mod.load_icons(), palette
         )
-        overlay = overlay_mod.Overlay(tree, context, visuals=visuals)
-        overlay._size = lambda: (columns, rows)
+        overlay = make_overlay(
+            tree,
+            client,
+            rows=rows,
+            columns=columns,
+            visuals=visuals,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
+        )
         return overlay, client
 
     def _overlay_without_status_glyphs(self, session=None, rows=24, columns=80):
@@ -2598,17 +2553,22 @@ class NavigatrTestCase(unittest.TestCase):
         """
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = FakeSession(session)
-        context = actions_mod.Context(
-            client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1"
-        )
         palette = visuals_mod.Palette(visuals_mod.parse_colour("#5fd7ff"))
         icons = visuals_mod.load_icons()
         icons["status"] = {}
         visuals = visuals_mod.Visuals(
             {"icons": True, "frame": False}, icons, palette
         )
-        overlay = overlay_mod.Overlay(tree, context, visuals=visuals)
-        overlay._size = lambda: (columns, rows)
+        overlay = make_overlay(
+            tree,
+            client,
+            rows=rows,
+            columns=columns,
+            visuals=visuals,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
+        )
         return overlay, client
 
     def _open(self, overlay):
@@ -2631,17 +2591,11 @@ class NavigatrTestCase(unittest.TestCase):
         return overlay.navigatr
 
     def _screen(self, overlay):
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return ANSI.sub("", out.getvalue())
+        return screen_of(overlay)
 
     def _raw(self, overlay):
         """What the overlay wrote, escape sequences and all."""
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return out.getvalue()
+        return render_raw(overlay)
 
     def _lines(self, overlay):
         return [line for line in self._screen(overlay).split("\r\n") if line]
@@ -4630,8 +4584,7 @@ class TestNavigatrKeys(NavigatrTestCase):
 
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = Gone()
-        overlay = overlay_mod.Overlay(tree, actions_mod.Context(client))
-        overlay._size = lambda: (80, 24)
+        overlay = make_overlay(tree, client, rows=24, columns=80)
         self._open(overlay)
         for _ in range(2):
             overlay.handle(overlay_mod.Key("down"))
@@ -5883,11 +5836,15 @@ class TestTheOverlayContext(unittest.TestCase):
     def _overlay(self, current=None):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = FakeCurrent(current)
-        context = actions_mod.Context(
-            client, workspace_id="w1", tab_id="w1:t1", pane_id="w1:p1"
+        overlay = make_overlay(
+            tree,
+            client,
+            rows=24,
+            columns=80,
+            workspace_id="w1",
+            tab_id="w1:t1",
+            pane_id="w1:p1",
         )
-        overlay = overlay_mod.Overlay(tree, context)
-        overlay._size = lambda: (80, 24)
         return overlay, client
 
     def _focus_right(self, overlay):
@@ -6024,9 +5981,7 @@ class TestCustomLayer(unittest.TestCase):
         km = keymap_mod.Keymap(prefix="C-a", bindings={}, custom=list(custom))
         tree = tree_mod.build(keymap=km, labels={})
         client = FakePlugins(results, errors)
-        context = actions_mod.Context(client)
-        overlay = overlay_mod.Overlay(tree, context)
-        overlay._size = lambda: (columns, rows)
+        overlay = make_overlay(tree, client, rows=rows, columns=columns)
         return overlay, client
 
     def _open(self, overlay):
@@ -6034,10 +5989,7 @@ class TestCustomLayer(unittest.TestCase):
         return overlay
 
     def _screen(self, overlay):
-        out = io.StringIO()
-        overlay.out = out
-        overlay.render()
-        return ANSI.sub("", out.getvalue())
+        return screen_of(overlay)
 
     def test_the_custom_layer_is_reached_from_the_root(self):
         overlay, _ = self._overlay()

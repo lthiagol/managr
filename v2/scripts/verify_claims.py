@@ -14,29 +14,20 @@ original source and proves nothing.
 """
 
 import os
-import pty
-import re
-import select
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+# The checks below look at the text the terminal shows, not at the bytes:
+# the overlay is coloured, and a check for a piece of text must not fail
+# because of an escape sequence in the middle of it.
+from support import run_in_pty, visible  # noqa: E402
 
 RESULTS = []
-
-# The escape sequences the overlay writes. The overlay is coloured -- the
-# accent comes from the user's own Herdr theme -- so the checks below look
-# at the text the terminal shows, not at the bytes: a check for a piece of
-# text must not fail because of an escape sequence in the middle of it.
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
-
-def visible(text):
-    """`text` without the escape sequences: what the terminal shows."""
-    return ANSI.sub("", text)
 
 
 def report(name, ok, detail=""):
@@ -141,49 +132,18 @@ ov.Overlay(tree, ctx).run()
 sys.stderr.write("CALLS=" + repr(ctx.client.calls) + "\n")
 '''.replace("__SRC__", os.path.join(ROOT, "src"))
 
-    master, slave = pty.openpty()
-    try:
-        import fcntl
-        import struct
-        import termios
-
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-    except Exception:
-        pass
-
-    proc = subprocess.Popen(
+    output, stderr, _during, _after = run_in_pty(
         [sys.executable, "-c", driver],
-        stdin=slave,
-        stdout=slave,
-        stderr=subprocess.PIPE,
+        keys,
+        rows=rows,
+        columns=columns,
+        timeout=5,
+        pre_wait=1.0,
+        key_gap=0.6,
+        tail=0,
         cwd=ROOT,
     )
-    os.close(slave)
-    out = b""
-    time.sleep(1.0)
-    for key in keys:
-        try:
-            os.write(master, key)
-        except OSError:
-            break
-        time.sleep(0.6)
-        while select.select([master], [], [], 0.05)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            out += chunk
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5)
-    os.close(master)
-    stderr = proc.stderr.read().decode("utf-8", "replace")
-    proc.stderr.close()
-    return out.decode("utf-8", "replace"), stderr
+    return output, stderr
 
 
 # -- the fixes, checked by reverting them ---------------------------------

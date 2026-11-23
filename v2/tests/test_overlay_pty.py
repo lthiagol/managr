@@ -10,9 +10,7 @@ The client is faked, so nothing here touches a running Herdr.
 Run: python3 tests/test_overlay_pty.py
 """
 
-import json
 import os
-import pty
 import re
 import select
 import shutil
@@ -21,18 +19,19 @@ import sys
 import tempfile
 import threading
 import time
-import unicodedata
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-
-# How wide a line is, measured here rather than with the renderer's own
-# function: a test that asks the code under test how wide its output is
-# proves nothing.
-ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+from support import (  # noqa: E402
+    ANSI,
+    PtySession,
+    after_scroll,
+    display_width,
+    run_in_pty,
+)
 
 # The shared state file lives under the config dir, and the config dir is
 # computed from `HERDR_CONFIG_PATH`. The tests drive the real overlay, so
@@ -68,12 +67,6 @@ def _syscall_of(pid):
         first = handle.read().split()[0]
     return int(first) if first.lstrip("-").isdigit() else None
 
-
-def display_width(text):
-    plain = ANSI.sub("", text)
-    return sum(
-        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in plain
-    )
 
 # A standalone driver: build the tree with a fixed keymap, use a fake client,
 # and run the overlay. Kept separate from the overlay module so the test does
@@ -128,105 +121,22 @@ def last_frame(output):
     return output.split("\x1b[H\x1b[2J")[-1]
 
 
-def after_scroll(lines, rows):
-    """What the terminal shows after the overlay wrote `lines`.
-
-    Every line the overlay writes ends with a newline, so the cursor ends
-    up on the row *after* the last line. When that row is past the bottom
-    of the screen, the terminal scrolls by one row and the top line goes
-    off the top.
-
-    A test that only looks at the bytes the overlay wrote cannot see
-    this: the frame is all there, and it is the terminal that scrolls.
-    """
-    if len(lines) >= rows:
-        return lines[len(lines) - rows + 1 :]
-    return lines
-
-
 def _run(keys, timeout=6.0, record_termios=False, columns=80, rows=24, driver=None):
     """Run the driver in a pty, send `keys`.
 
-    Returns (output, stderr, during, after).
-
-    With `record_termios`, `during` and `after` are the pty's line discipline
-    while the overlay ran and after it exited: that is the only honest way to
-    tell whether the overlay put the terminal back. Both are read here, while
-    the master is still open, because on Linux tcgetattr on the slave fails
-    with EIO once the master is closed. Without it both are None.
+    Returns (output, stderr, during, after). With `record_termios` the
+    pty's line discipline is read while the overlay runs and after it
+    exits: that is the only honest way to tell whether the overlay put the
+    terminal back.
     """
-    master, slave = pty.openpty()
-    # Give the pty a real window size, the way a Herdr popup would have.
-    try:
-        import fcntl
-        import struct
-        import termios
-
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-    except Exception:  # noqa: BLE001 - not fatal, the overlay has a fallback
-        pass
-
-    proc = subprocess.Popen(
+    return run_in_pty(
         [sys.executable, "-c", driver or DRIVER],
-        stdin=slave,
-        stdout=slave,
-        stderr=subprocess.PIPE,
-        close_fds=True,
+        keys,
+        rows=rows,
+        columns=columns,
+        timeout=timeout,
+        record_termios=record_termios,
     )
-    if not record_termios:
-        os.close(slave)
-
-    output = b""
-    deadline = time.time() + timeout
-    # Give the overlay a moment to enter raw mode and render.
-    time.sleep(0.4)
-    during = None
-    if record_termios:
-        # The parent keeps the slave open: the line discipline belongs to
-        # the pty, so this is how the test sees the overlay's raw mode.
-        import termios as termios_mod
-
-        during = termios_mod.tcgetattr(slave)
-    for key in keys:
-        try:
-            os.write(master, key)
-        except OSError:
-            break
-        time.sleep(0.25)
-        while select.select([master], [], [], 0.05)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            output += chunk
-
-    # Drain whatever is left.
-    while select.select([master], [], [], 0.3)[0]:
-        try:
-            chunk = os.read(master, 65536)
-        except OSError:
-            break
-        if not chunk:
-            break
-        output += chunk
-
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=2)
-    after = None
-    if record_termios:
-        import termios as termios_mod
-
-        after = termios_mod.tcgetattr(slave)
-        os.close(slave)
-    os.close(master)
-    stderr = proc.stderr.read().decode("utf-8", "replace")
-    proc.stderr.close()
-    return output.decode("utf-8", "replace"), stderr, during, after
 
 
 class TestOverlayPty(unittest.TestCase):
@@ -398,58 +308,16 @@ overlay_mod.Overlay(tree, ctx).run()
 '''.replace("__SRCPATH__", os.path.join(ROOT, "src"))
 
     def _run_driver(self, keys, rows=14, columns=53, timeout=20.0):
-        master, slave = pty.openpty()
-        try:
-            import fcntl
-            import struct
-            import termios
-
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        except Exception:  # noqa: BLE001 - not fatal, the overlay has a fallback
-            pass
-
-        proc = subprocess.Popen(
+        out, err, _during, _after = run_in_pty(
             [sys.executable, "-c", self.DRIVER],
-            stdin=slave,
-            stdout=slave,
-            stderr=subprocess.PIPE,
-            close_fds=True,
+            keys,
+            rows=rows,
+            columns=columns,
+            timeout=timeout,
+            pre_wait=0.5,
+            key_gap=0.2,
         )
-        os.close(slave)
-
-        output = b""
-        time.sleep(0.5)
-        for key in keys:
-            try:
-                os.write(master, key)
-            except OSError:
-                break
-            time.sleep(0.2)
-            while select.select([master], [], [], 0.05)[0]:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                output += chunk
-        while select.select([master], [], [], 0.3)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            output += chunk
-        try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        os.close(master)
-        stderr = proc.stderr.read().decode("utf-8", "replace")
-        proc.stderr.close()
-        return output.decode("utf-8", "replace"), stderr
+        return out, err
 
     def test_the_last_row_of_the_reference_view_can_be_reached(self):
         # "?" opens the reference view, then the page keys scroll it.
@@ -561,23 +429,12 @@ surface.run()
 '''.replace("__SRCPATH__", os.path.join(ROOT, "src"))
 
     def test_sigterm_leaves_the_terminal_restored(self):
-        import fcntl
-        import struct
         import termios as termios_mod
 
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios_mod.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-
-        before = termios_mod.tcgetattr(slave)
-
-        proc = subprocess.Popen(
-            [sys.executable, "-c", self.DRIVER],
-            stdin=slave,
-            stdout=slave,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
+        session = PtySession(
+            [sys.executable, "-c", self.DRIVER], stderr=subprocess.DEVNULL
         )
-        os.close(slave)
+        master, proc = session.master, session.proc
 
         # Keep reading, or the pty buffer fills and the overlay blocks on
         # write -- which is exactly what made the first version of this test
@@ -609,7 +466,7 @@ surface.run()
             after[3] & termios_mod.ICANON,
             "the terminal was left in raw mode after SIGTERM",
         )
-        os.close(master)
+        session.close()
 
     def test_sigterm_does_not_block_when_the_terminal_is_not_read(self):
         # The overlay writes to the pty. If nobody reads it, the pty's
@@ -622,19 +479,15 @@ surface.run()
         import termios as termios_mod
         import threading
 
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios_mod.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-
-        proc = subprocess.Popen(
-            [sys.executable, "-c", self.DRIVER],
-            stdin=slave,
-            stdout=slave,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
         # The slave stays open here: the line discipline belongs to the pty,
         # and the output queue is how the test sees that the child is
         # blocked writing.
+        session = PtySession(
+            [sys.executable, "-c", self.DRIVER],
+            stderr=subprocess.DEVNULL,
+            keep_slave=True,
+        )
+        master, slave, proc = session.master, session.slave, session.proc
         try:
             # Let the overlay enter raw mode and render first. Writing to a
             # pty that still has pending input makes tcsetattr block on
@@ -698,8 +551,7 @@ surface.run()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
-            os.close(master)
-            os.close(slave)
+            session.close()
 
 
 class TestNavigatrPty(unittest.TestCase):
@@ -754,58 +606,16 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
 '''.replace("__SRCPATH__", os.path.join(ROOT, "src"))
 
     def _run_driver(self, keys, rows=24, columns=80, timeout=20.0):
-        master, slave = pty.openpty()
-        try:
-            import fcntl
-            import struct
-            import termios
-
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        except Exception:  # noqa: BLE001 - the overlay has a size fallback
-            pass
-
-        proc = subprocess.Popen(
+        out, err, _during, _after = run_in_pty(
             [sys.executable, "-c", self.DRIVER],
-            stdin=slave,
-            stdout=slave,
-            stderr=subprocess.PIPE,
-            close_fds=True,
+            keys,
+            rows=rows,
+            columns=columns,
+            timeout=timeout,
+            pre_wait=0.5,
+            key_gap=0.25,
         )
-        os.close(slave)
-
-        output = b""
-        time.sleep(0.5)
-        for key in keys:
-            try:
-                os.write(master, key)
-            except OSError:
-                break
-            time.sleep(0.25)
-            while select.select([master], [], [], 0.05)[0]:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                output += chunk
-        while select.select([master], [], [], 0.3)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            output += chunk
-        try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        os.close(master)
-        stderr = proc.stderr.read().decode("utf-8", "replace")
-        proc.stderr.close()
-        return output.decode("utf-8", "replace"), stderr
+        return out, err
 
     def test_the_navigatr_draws_the_tree_of_the_session(self):
         out, err = self._run_driver([b"j", b"\x03"])

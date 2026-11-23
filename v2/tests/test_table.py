@@ -9,45 +9,14 @@ Run: python3 tests/test_table.py
 """
 
 import os
-import re
 import sys
-import unicodedata
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from managr import table as table_mod  # noqa: E402
-
-
-# The escape sequences a cell may hold: CSI (colours, cursor moves), OSC
-# (window titles) and the two-byte ones.
-#
-# Written here rather than imported from the module: the width of a line
-# is measured by this test, because a test that asks the code under test
-# how wide its own output is proves nothing.
-ANSI = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"
-    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
-    r"|\x1b[@-Z\\-_]"
-)
-
-
-def display_width(text):
-    """The number of terminal columns `text` occupies, measured here.
-
-    The module has `visible_width` for this, and it is tested separately
-    below, but the *budget* assertions must not depend on it: a broken
-    `visible_width` would then hide itself.
-    """
-    plain = ANSI.sub("", text)
-    width = 0
-    for char in plain:
-        if unicodedata.combining(char):
-            # A combining mark rides on the character before it.
-            continue
-        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-    return width
+from support import display_width  # noqa: E402
 
 
 # The columns the overlay uses, and the cells of a layer with two items.

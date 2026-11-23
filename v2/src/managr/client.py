@@ -33,6 +33,18 @@ class HerdrUnavailable(Exception):
     """Herdr could not be reached at all (no socket, no server)."""
 
 
+def default_socket_path():
+    """Where the running server listens, for a script run outside Herdr.
+
+    Herdr sets HERDR_SOCKET_PATH for the plugin's own processes. A script
+    started from a shell does not have it, and the server's default socket
+    is then the one to ask.
+    """
+    return os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(
+        "~/.config/herdr/herdr.sock"
+    )
+
+
 def listing(result, key):
     """The list under `key` in a socket result, or an empty one.
 

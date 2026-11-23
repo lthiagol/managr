@@ -31,14 +31,12 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from managr import actions as actions_mod  # noqa: E402
 from managr import apicheck  # noqa: E402
-from managr.client import HerdrClient, HerdrError, HerdrUnavailable  # noqa: E402
-
-
-def socket_path():
-    """Where the running server listens."""
-    return os.environ.get("HERDR_SOCKET_PATH") or os.path.expanduser(
-        "~/.config/herdr/herdr.sock"
-    )
+from managr.client import (  # noqa: E402
+    HerdrClient,
+    HerdrError,
+    HerdrUnavailable,
+    default_socket_path,
+)
 
 
 class RecordingClient:
@@ -165,7 +163,7 @@ def main():
 
     # -- the live server ----------------------------------------------------
 
-    recorder = RecordingClient(HerdrClient(socket_path()))
+    recorder = RecordingClient(HerdrClient(default_socket_path()))
     context = actions_mod.Context(recorder)
     before = None
     try:

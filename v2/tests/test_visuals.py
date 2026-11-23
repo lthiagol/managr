@@ -14,11 +14,9 @@ Run: python3 tests/test_visuals.py
 import contextlib
 import io
 import os
-import re
 import shutil
 import sys
 import tempfile
-import unicodedata
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,44 +27,7 @@ from managr import table as table_mod  # noqa: E402
 from managr import tomlite  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
-
-
-# The escape sequences a cell may hold: CSI (colours, cursor moves), OSC
-# (window titles) and the two-byte ones.
-#
-# Written here rather than imported from the module: the width of a line is
-# measured by this test, because a test that asks the code under test how
-# wide its own output is proves nothing.
-ANSI = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"
-    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
-    r"|\x1b[@-Z\\-_]"
-)
-
-
-def display_width(text):
-    """The number of terminal columns `text` occupies, measured here.
-
-    The module has `visible_width` for this, and it is tested separately in
-    `test_table.py`, but the *width* assertions must not depend on it: a
-    broken `visible_width` would then hide itself.
-    """
-    plain = ANSI.sub("", text)
-    width = 0
-    for char in plain:
-        if unicodedata.combining(char):
-            # A combining mark rides on the character before it.
-            continue
-        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-    return width
-
-
-def stderr_of(call):
-    """What `call` writes to stderr."""
-    buffer = io.StringIO()
-    with contextlib.redirect_stderr(buffer):
-        call()
-    return buffer.getvalue()
+from support import display_width, make_overlay, stderr_of  # noqa: E402
 
 
 class TestColourParsing(unittest.TestCase):
@@ -515,18 +476,19 @@ class TestOverlayUsesTheVisuals(unittest.TestCase):
     """The overlay draws what the visuals say."""
 
     def _render(self, layer_id="root", columns=80, visuals=None):
-        from managr import actions as actions_mod
         from managr import keymap as keymap_mod
-        from managr import overlay as overlay_mod
 
         keymap = keymap_mod.Keymap(prefix="C-a", bindings={})
         tree = tree_mod.build(keymap=keymap, labels={})
-        overlay = overlay_mod.Overlay(tree, actions_mod.Context(None), visuals=visuals)
         buffer = io.StringIO()
-        overlay.out = buffer
-        overlay.layer_id = layer_id
-        overlay.stack = [layer_id] if layer_id != "root" else []
-        overlay._size = lambda: (columns, 24)
+        overlay = make_overlay(
+            tree,
+            rows=24,
+            columns=columns,
+            layer_id=layer_id,
+            visuals=visuals,
+            out=buffer,
+        )
         overlay.render()
         return buffer.getvalue()
 
