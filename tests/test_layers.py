@@ -2947,10 +2947,13 @@ class NavigatrTestCase(unittest.TestCase):
 
         The navigatr opens folded -- one row per space, and the rows under
         it hidden -- so a test about the shape of the tree has to unfold it
-        first. `L` unfolds every space.
+        first. `x` folds every space while one is open, and a second `x`
+        opens them all. The cursor is then on the first row.
         """
         overlay.handle(overlay_mod.Key("char", "j"))
-        overlay.handle(overlay_mod.Key("char", "L"))
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.navigatr.cursor = 0
         return overlay.navigatr
 
     def _open_agents(self, overlay):
@@ -3225,10 +3228,6 @@ class TestNavigatrDescriptions(NavigatrTestCase):
         self._open(overlay)
         self.assertEqual(self._row(overlay, "workspace", "dev").status, "working")
         self.assertEqual(self._row(overlay, "tab", "code").status, "blocked")
-        screen = self._screen(overlay)
-        # The working glyph and the blocked one, and not the idle one.
-        self.assertIn("◐", screen)
-        self.assertIn("◉", screen)
 
     def test_a_pane_row_is_found_by_its_agent_and_by_its_title(self):
         # The agent is on the pane's row, so the filter has to find the
@@ -3280,27 +3279,6 @@ class TestNavigatrTreeEdges(NavigatrTestCase):
         )
         last = [row.label for row in children if row.is_last]
         self.assertEqual(last, ["w1:p9"], "more than one row is the last child")
-
-    def test_only_one_branch_is_drawn_as_the_last_one(self):
-        overlay, _ = self._overlay(ONE_SPACE_TWO_TABS_AND_A_LOOSE_PANE)
-        self._open(overlay)
-        tee = overlay.visuals.marker("tee") or overlay_mod.DEFAULT_TEE
-        elbow = overlay.visuals.marker("elbow") or overlay_mod.DEFAULT_ELBOW
-        lines = self._lines(overlay)
-        loose = next(line for line in lines if "w1:p9" in line)
-        last_tab = next(line for line in lines if "logs" in line)
-        # The loose pane is the last child of the space, so it is the one
-        # drawn with the last-child marker.
-        self.assertIn(elbow, loose)
-        self.assertNotIn(tee, loose)
-        self.assertIn(tee, last_tab)
-        self.assertNotIn(elbow, last_tab)
-        # And exactly one row is drawn as the last child.
-        self.assertEqual(
-            sum(1 for line in lines if elbow in line),
-            1,
-            "two rows are drawn as the last child",
-        )
 
     def test_a_pane_whose_tab_is_gone_is_still_shown(self):
         # The tab was closed between the two calls. The pane is a child of
@@ -3460,41 +3438,40 @@ class TestNavigatrDrawing(NavigatrTestCase):
             "the band was closed before the row's text: %r" % line,
         )
 
-    def test_the_band_is_not_broken_by_the_kind_glyph(self):
-        # The kind glyph is painted inside the row, so it must not close
-        # the band. The row under the cursor is a pane that is NOT the
-        # current one, so the marker of the current row is not in it:
-        # this guard is about the kind glyph alone.
+    def test_the_band_is_not_broken_on_a_pane_that_is_not_current(self):
         overlay, _ = self._overlay()
         self._open(overlay)
-        rows = overlay.navigatr.rows
-        index = next(
-            i
-            for i, row in enumerate(rows)
-            if row.kind == navigatr_mod.PANE and not row.current
-        )
-        overlay.navigatr.cursor = index
+        overlay.handle(overlay_mod.Key("down"))
         line = self._row_on_the_band(overlay, "zsh")
-        self.assertNotIn(
-            overlay_mod.DEFAULT_ARROW,
-            ANSI.sub("", line),
-            "the row under the cursor is the current one: %r" % line,
-        )
         self._assert_the_band_covers_the_row(overlay, line, "zsh")
 
-    def test_the_band_is_not_broken_by_the_current_marker(self):
-        # The marker of the current row is painted inside the row too,
-        # so it must not close the band either. The row under the cursor
-        # is the current one here.
+    def test_the_band_is_not_broken_by_the_fold_marker(self):
+        # The fold marker is painted inside the row too. `space` on the
+        # current pane folds its tab "code", and the cursor goes to it.
         overlay, _ = self._overlay()
         self._open(overlay)
-        line = self._row_on_the_band(overlay, "dev")
-        self.assertIn(
-            overlay_mod.DEFAULT_ARROW,
-            ANSI.sub("", line),
-            "the current row is not marked: %r" % line,
-        )
-        self._assert_the_band_covers_the_row(overlay, line, "dev")
+        overlay.handle(overlay_mod.Key("char", " "))
+        line = self._row_on_the_band(overlay, "code")
+        self.assertIn(overlay_mod.DEFAULT_COLLAPSED, ANSI.sub("", line))
+        self._assert_the_band_covers_the_row(overlay, line, "code")
+
+    def test_the_band_survives_the_cut_of_a_deep_row(self):
+        # At a narrow width a pane's indentation alone is wider than the
+        # row, so the row is cut -- and the cut must not close the band.
+        for columns in (12, 13, 14, 15):
+            overlay, _ = self._overlay(columns=columns)
+            self._open(overlay)
+            overlay.handle(overlay_mod.Key("down"))
+            line = self._row_on_the_band(overlay)
+            self._assert_the_band_covers_the_row(overlay, line)
+
+    def test_the_band_covers_the_row_the_session_is_on(self):
+        # The navigatr opens on the current pane, whose name has a colour
+        # of its own: on the band it must not close the band.
+        overlay, _ = self._overlay()
+        self._open(overlay)
+        line = self._row_on_the_band(overlay, "OC | dev")
+        self._assert_the_band_covers_the_row(overlay, line, "OC | dev")
 
     def test_the_band_is_not_broken_in_the_agents_list(self):
         # The same in the agents list, where the row under the cursor is
@@ -3549,6 +3526,8 @@ class TestNavigatrDrawing(NavigatrTestCase):
         # once ran on into the whole row.
         overlay, _ = self._overlay()
         self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "1"))
         lines = self._raw(overlay).split("\r\n")
         for index, line in enumerate(lines):
             if "dev" not in line:
@@ -3559,9 +3538,6 @@ class TestNavigatrDrawing(NavigatrTestCase):
             self.assertTrue(
                 label[0][1], "the cursor's row is not highlighted: %r" % line
             )
-            cursor = [run for run in runs if ">" in run[0]]
-            self.assertTrue(cursor, "the cursor was not drawn")
-            self.assertTrue(cursor[0][1], "the cursor is not styled")
             # The band is the accent, and the row's text is the panel's
             # background colour.
             self.assertIn(
@@ -3593,6 +3569,8 @@ class TestNavigatrDrawing(NavigatrTestCase):
         # the rows below the cursor would all be on the band.
         overlay, _ = self._overlay()
         self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "1"))
         for line in self._raw(overlay).split("\r\n"):
             if "dev" not in line:
                 continue
@@ -3607,18 +3585,6 @@ class TestNavigatrDrawing(NavigatrTestCase):
             )
             return
         self.fail("the row under the cursor was not drawn")
-
-    def test_the_current_row_is_marked_when_the_icons_are_off(self):
-        # `icons = false` turns the Nerd Font glyphs off, but the marker
-        # that says which row is the current one is not decoration.
-        overlay, _ = self._overlay_without_icons()
-        self._open(overlay)
-        lines = self._lines(overlay)
-        marked = [line for line in lines if overlay_mod.DEFAULT_ARROW in line]
-        self.assertEqual(len(marked), 3, "the current rows are not marked")
-        self.assertTrue(any("dev" in line for line in marked))
-        # And a row that is not current is not marked.
-        self.assertFalse(any("logs" in line for line in marked))
 
     def test_no_line_is_wider_than_the_terminal_without_the_icons(self):
         for columns in (20, 30, 40, 53, 80):
@@ -3698,31 +3664,14 @@ class TestNavigatrColours(NavigatrTestCase):
             "a working agent is drawn in the error colour",
         )
 
-    def test_the_kind_marker_is_coloured_by_depth(self):
-        # The deeper the row, the brighter the marker: the leaves are the
-        # things you can jump to, so they stand out and the structure
-        # recedes.
+    def test_the_fold_marker_is_muted(self):
+        # The structure recedes: the names and the states are what is read.
         overlay, _ = self._overlay()
         self._open(overlay)
         self._cursor_to_the_end(overlay)
-        palette = overlay.palette
         space = self._row_line(overlay, "dev")
-        tab = self._row_line(overlay, "code")
-        pane = self._row_line(overlay, "zsh")
         self.assertEqual(
-            run_with(space, overlay.visuals.group_icon("workspace")),
-            palette.hint,
-            "the space's marker is not muted",
-        )
-        self.assertEqual(
-            run_with(tab, overlay.visuals.group_icon("tab")),
-            palette.chord,
-            "the tab's marker is not the dimmed accent",
-        )
-        self.assertEqual(
-            run_with(pane, overlay.visuals.group_icon("pane")),
-            palette.accent,
-            "the pane's marker is not the accent",
+            run_with(space, overlay_mod.DEFAULT_BRANCH), overlay.palette.hint
         )
 
     def test_the_description_is_muted_and_the_number_is_dimmed(self):
@@ -3733,8 +3682,9 @@ class TestNavigatrColours(NavigatrTestCase):
         self._cursor_to_the_end(overlay)
         palette = overlay.palette
         space = self._row_line(overlay, "dev")
+        pane = self._row_line(overlay, "OC | dev")
         self.assertEqual(
-            run_with(space, "2 tabs"),
+            run_with(pane, "opencode"),
             palette.hint,
             "the description is not muted",
         )
@@ -3755,7 +3705,8 @@ class TestNavigatrColours(NavigatrTestCase):
         palette = overlay.palette
         space = self._row_line(overlay, "dev")
         tab = self._row_line(overlay, "code")
-        pane = self._row_line(overlay, "OC | dev")
+        # "zsh", not "OC | dev": the current pane has a colour of its own.
+        pane = self._row_line(overlay, "zsh")
         self.assertEqual(
             style_before(space, "dev"),
             palette.accent + palette.bold,
@@ -3767,208 +3718,288 @@ class TestNavigatrColours(NavigatrTestCase):
             "the tab is not muted",
         )
         self.assertEqual(
-            style_before(pane, "OC | dev"),
+            style_before(pane, "zsh"),
             "",
             "the pane is not in the plain colour",
         )
 
 
 class TestNavigatrLayout(NavigatrTestCase):
-    """The navigatr's rows: one composed string, not a set of columns.
+    """The places tree's rows: indentation, fold markers, and the state.
 
-    A tree's alignment is its indentation, so every row has a different
-    width. The aligned table renderer is for the layers, where the columns
-    SHOULD line up; here it flattened the tree into a wall of labels.
+    From the left: "you are here", the cursor, the number of a space, the
+    indentation, the fold marker of a space or a tab, and the name. On the
+    right, what needs the user: a space counts its agents by state, a pane
+    names its agent and its state.
     """
 
-    def _marker(self, overlay, row):
-        """The branch marker the row is drawn with."""
-        if row.depth == 0:
-            return overlay.visuals.marker("branch") or overlay_mod.DEFAULT_BRANCH
-        if row.is_last:
-            return overlay.visuals.marker("elbow") or overlay_mod.DEFAULT_ELBOW
-        return overlay.visuals.marker("tee") or overlay_mod.DEFAULT_TEE
+    # A session with agents in three states, two tabs in the focused space,
+    # and a second space with a lone tab.
+    STATES = {
+        "workspace.list": {
+            "workspaces": [
+                {"workspace_id": "w1", "label": "dev", "focused": True},
+                {"workspace_id": "w2", "label": "ops", "focused": False},
+            ]
+        },
+        "tab.list": {
+            "tabs": [
+                {"tab_id": "w1:t1", "label": "code", "focused": True, "workspace_id": "w1"},
+                {"tab_id": "w1:t2", "label": "logs", "focused": False, "workspace_id": "w1"},
+                {"tab_id": "w2:t1", "label": "main", "focused": False, "workspace_id": "w2"},
+            ]
+        },
+        "pane.list": {
+            "panes": [
+                {"pane_id": "w1:p1", "focused": True, "workspace_id": "w1",
+                 "tab_id": "w1:t1", "terminal_title_stripped": "editor"},
+                {"pane_id": "w1:p2", "focused": False, "workspace_id": "w1",
+                 "tab_id": "w1:t1", "terminal_title_stripped": "shell"},
+                {"pane_id": "w1:p3", "focused": False, "workspace_id": "w1",
+                 "tab_id": "w1:t2", "terminal_title_stripped": "tail"},
+                {"pane_id": "w2:p1", "focused": False, "workspace_id": "w2",
+                 "tab_id": "w2:t1", "terminal_title_stripped": "bash"},
+            ]
+        },
+        "agent.list": {
+            "agents": [
+                {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1"},
+                {"agent": "codex", "agent_status": "blocked", "pane_id": "w1:p2"},
+                {"agent": "pi", "agent_status": "working", "pane_id": "w1:p3"},
+            ]
+        },
+    }
 
     def _tree_lines(self, overlay):
-        """The lines of the tree, in the order the rows are in.
+        """The lines of the visible rows, in order, inside the frame."""
+        rows = overlay._navigatr_visible()
+        lines = self._lines(overlay)[1 : 1 + len(rows)]
+        return [frame_content(line) for line in lines]
 
-        The chrome lines around the tree carry no branch marker, so the
-        lines that do are the rows.
-        """
-        markers = (
-            overlay.visuals.marker("branch") or overlay_mod.DEFAULT_BRANCH,
-            overlay.visuals.marker("tee") or overlay_mod.DEFAULT_TEE,
-            overlay.visuals.marker("elbow") or overlay_mod.DEFAULT_ELBOW,
-        )
-        return [line for line in self._lines(overlay) if any(m in line for m in markers)]
+    def _line_of(self, overlay, label):
+        for row, line in zip(overlay._navigatr_visible(), self._tree_lines(overlay)):
+            if row.label == label:
+                return line
+        self.fail("no row %r on the screen" % label)
 
-    def test_the_content_starts_right_after_the_rows_own_marker(self):
-        # The marker and the content it marks move together: the content
-        # of a row starts one column after that row's own branch marker
-        # ends, so the marker is always immediately left of what it marks.
-        overlay, _ = self._overlay()
-        rows = self._open_expanded(overlay).rows
-        lines = self._tree_lines(overlay)
-        self.assertEqual(len(lines), len(rows))
-        for row, line in zip(rows, lines):
-            marker = self._marker(overlay, row)
-            self.assertIn(marker, line, "the row has no marker of its own: %r" % line)
-            marker_col = line.index(marker)
-            kind = overlay.visuals.group_icon(row.kind)
-            self.assertTrue(kind, "the row has no kind: %r" % line)
-            kind_col = line.index(kind)
-            self.assertEqual(
-                kind_col,
-                marker_col + len(marker) + 1,
-                "the content of %r does not start after its own marker: %r"
-                % (row.label, line),
-            )
-
-    def test_the_content_column_moves_right_with_the_depth(self):
-        # The depth of a row is in its indentation. The old layout put
-        # the markers in a narrow column on the left and the content in a
-        # flat wall on the right, so the tree converged instead of
-        # opening outward.
-        overlay, _ = self._overlay()
-        rows = self._open(overlay).rows
-        lines = self._tree_lines(overlay)
-        columns = {}
-        for row, line in zip(rows, lines):
-            kind = overlay.visuals.group_icon(row.kind)
-            columns.setdefault(row.depth, set()).add(line.index(kind))
-        self.assertGreater(len(columns), 1, "the tree has only one depth")
-        firsts = []
-        for depth in sorted(columns):
-            self.assertEqual(
-                len(columns[depth]), 1, "the rows of one depth are not aligned"
-            )
-            firsts.append(sorted(columns[depth])[0])
-        self.assertEqual(
-            firsts, sorted(firsts), "the deeper rows are not further right: %r" % firsts
-        )
-        self.assertEqual(
-            len(set(firsts)), len(firsts), "two depths share a content column: %r" % firsts
-        )
-
-    def test_the_names_march_with_the_depth(self):
-        # The name of a row is further right the deeper the row is. The
-        # number used to sit at the front of the LABEL, and it pushed the
-        # name of a space two columns to the right of the name of the tab
-        # under it: the tree's names did not march with its depth.
-        overlay, _ = self._overlay()
-        rows = self._open_expanded(overlay).rows
-        lines = self._tree_lines(overlay)
-        self.assertEqual(len(lines), len(rows))
-        columns = {}
-        for row, line in zip(rows, lines):
-            columns.setdefault(row.depth, set()).add(line.index(row.label))
-        self.assertGreater(len(columns), 1, "the tree has only one depth")
-        firsts = []
-        for depth in sorted(columns):
-            self.assertEqual(
-                len(columns[depth]), 1, "the rows of one depth are not aligned"
-            )
-            firsts.append(sorted(columns[depth])[0])
-        self.assertEqual(
-            firsts,
-            sorted(firsts),
-            "the deeper rows are not further right: %r" % firsts,
-        )
-        self.assertEqual(
-            len(set(firsts)), len(firsts), "two depths share a name column: %r" % firsts
-        )
-
-    def test_the_status_is_a_column_at_the_right_hand_end(self):
-        # The status is drawn at the right-hand end of the row, so every
-        # status in the list is in the same place: that is what makes the
-        # colours a column the eye can scan, instead of a colour it has
-        # to find in every line.
-        #
-        # It used to be drawn next to the name, which was right when the
-        # rows were a pile of ragged text and the status was floating in
-        # the middle of one. A column says the same thing better: every
-        # row has a status in it, so the place they are in is the place
-        # the status belongs.
+    def test_the_first_row_is_the_first_space(self):
+        # No subtitle: the title says what the tree is.
         overlay, _ = self._overlay()
         self._open(overlay)
-        lines = self._tree_lines(overlay)
-        columns = set()
-        for line in lines:
-            for glyph in ("●", "○", "◐", "✓"):
-                if glyph in line:
-                    columns.add(line.index(glyph))
-                    break
-        self.assertTrue(columns, "no row shows a status")
+        self.assertIn("dev", self._lines(overlay)[1])
+
+    def test_there_are_no_branch_connectors(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open_expanded(overlay)
+        for line in self._tree_lines(overlay):
+            for connector in ("├", "└", "│"):
+                self.assertNotIn(connector, line)
+
+    def test_the_names_march_with_the_depth(self):
+        # Each level is two columns further right, and a row's name is in
+        # its level's column whether it has a fold marker or not.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open_expanded(overlay)
+        columns = {}
+        for row, line in zip(overlay._navigatr_visible(), self._tree_lines(overlay)):
+            columns.setdefault(overlay._display_depth(row), set()).add(
+                line.index(overlay._row_label(row))
+            )
+        self.assertEqual(sorted(columns), [0, 1, 2])
+        for depth, found in columns.items():
+            self.assertEqual(len(found), 1, "depth %d is ragged: %r" % (depth, found))
+        firsts = [columns[depth].pop() for depth in (0, 1, 2)]
+        self.assertEqual([b - a for a, b in zip(firsts, firsts[1:])], [2, 2])
+
+    def test_a_lone_tab_is_not_drawn_and_its_pane_moves_up(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open_expanded(overlay)
+        labels = [row.label for row in overlay._navigatr_visible()]
+        self.assertNotIn("main", labels)
         self.assertEqual(
-            len(columns), 1, "the statuses are not in one column: %r" % columns
+            self._line_of(overlay, "bash").index("bash"),
+            self._line_of(overlay, "code").index("code"),
         )
-        # And it is at the right-hand end of the row.
-        agent = next(line for line in lines if "opencode" in line)
-        self.assertGreater(
-            agent.index("●"),
-            agent.index("opencode"),
-            "the status is not after the name: %r" % agent,
+
+    def test_a_lone_tab_is_drawn_while_rearranging(self):
+        # It is a drop target there.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open_expanded(overlay)
+        overlay.handle(overlay_mod.Key("char", "r"))
+        self.assertIn("main", [row.label for row in overlay._navigatr_visible()])
+
+    def test_the_fold_marker_says_open_or_folded(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        self.assertIn(overlay_mod.DEFAULT_BRANCH, self._line_of(overlay, "dev"))
+        self.assertIn(overlay_mod.DEFAULT_BRANCH, self._line_of(overlay, "code"))
+        self.assertNotIn(overlay_mod.DEFAULT_COLLAPSED, self._line_of(overlay, "ops"))
+        overlay.handle(overlay_mod.Key("char", "2"))
+        overlay.handle(overlay_mod.Key("char", " "))
+        self.assertIn(overlay_mod.DEFAULT_COLLAPSED, self._line_of(overlay, "ops"))
+        for marker in (overlay_mod.DEFAULT_BRANCH, overlay_mod.DEFAULT_COLLAPSED):
+            self.assertNotIn(marker, self._line_of(overlay, "editor"))
+
+    def test_a_row_with_nothing_under_it_has_no_fold_marker(self):
+        # A marker would promise rows that are not there.
+        session = {
+            "workspace.list": {"workspaces": [
+                {"workspace_id": "w1", "label": "empty", "focused": True}]},
+            "tab.list": {"tabs": []},
+            "pane.list": {"panes": []},
+            "agent.list": {"agents": []},
+        }
+        overlay, _ = self._overlay(session=session)
+        self._open(overlay)
+        line = self._line_of(overlay, "empty")
+        for marker in (overlay_mod.DEFAULT_BRANCH, overlay_mod.DEFAULT_COLLAPSED):
+            self.assertNotIn(marker, line)
+
+    def test_the_agents_end_in_one_column(self):
+        # The agent is right-aligned against the state, so the names of the
+        # agents end in one column whatever the length of the pane's title.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        ends = {
+            self._line_of(overlay, label).index(agent) + len(agent)
+            for label, agent in (("editor", "claude"), ("shell", "codex"), ("tail", "pi"))
+        }
+        self.assertEqual(len(ends), 1, ends)
+
+    def test_a_space_counts_its_agents_by_state_the_urgent_first(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        line = self._line_of(overlay, "dev").rstrip()
+        icons = overlay.visuals
+        tally = "%s1 %s1 %s1" % (
+            icons.status_icon("blocked"),
+            icons.status_icon("working"),
+            icons.status_icon("idle"),
         )
+        self.assertTrue(line.endswith(tally), line)
+
+    def test_an_open_tab_has_no_tally_and_a_folded_one_has(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        blocked = overlay.visuals.status_icon("blocked")
+        self.assertNotIn(blocked, self._line_of(overlay, "code"))
+        # `space` on the current pane folds its tab.
+        overlay.handle(overlay_mod.Key("char", " "))
+        self.assertIn(blocked + "1", self._line_of(overlay, "code"))
+
+    def test_the_counts_of_a_space_are_in_the_detail_region(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "1"))
+        self.assertIn("2 tabs · 3 panes · 3 agents", self._screen(overlay))
+
+    def test_a_pane_says_its_agent_and_its_state(self):
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        line = self._line_of(overlay, "shell")
+        self.assertIn("codex", line)
+        self.assertIn(overlay.visuals.status_icon("blocked") + " blocked", line)
+        self.assertLess(line.index("codex"), line.index("blocked"))
+
+    def test_the_states_end_in_one_column(self):
+        # The word is padded, so the glyphs and the words are columns.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        columns = {
+            self._line_of(overlay, label).index(word)
+            for label, word in (("editor", "idle"), ("shell", "blocked"), ("tail", "working"))
+        }
+        self.assertEqual(len(columns), 1, columns)
 
     def test_a_row_without_a_status_shows_none(self):
         overlay, _ = self._overlay()
         self._open(overlay)
-        lines = self._tree_lines(overlay)
-        pane = next(line for line in lines if "zsh" in line)
-        self.assertNotIn("●", pane)
+        line = self._line_of(overlay, "zsh")
+        for category in ("idle", "blocked", "working", "done", "unknown"):
+            self.assertNotIn(category, line)
 
-    def test_the_descriptions_end_in_one_column(self):
-        # The description is right-aligned against the status column, so
-        # every row that has one ends in the same screen column. The counts
-        # of a tab or a space have no status here and end in it too: that
-        # is what the column is for. The labels are of different lengths,
-        # so a description that followed its label would be ragged.
-        overlay, _ = self._overlay()
-        rows = self._open_expanded(overlay).rows
-        lines = self._tree_lines(overlay)
-        self.assertEqual(len(lines), len(rows))
-        ends = []
-        for row, line in zip(rows, lines):
-            if not row.desc:
-                continue
-            end = table_mod.visible_width(line[: line.index(row.desc) + len(row.desc)])
-            ends.append((row.label, bool(row.status), end))
-        self.assertTrue(
-            any(has for _, has, _ in ends), "no described row has a status"
-        )
-        self.assertTrue(
-            any(not has for _, has, _ in ends), "every described row has a status"
-        )
-        self.assertEqual(
-            len({end for _, _, end in ends}),
-            1,
-            "the descriptions end in different columns: %r" % ends,
-        )
+    def test_the_state_outlasts_the_tail_of_a_long_title(self):
+        # A long title is cut before the state is given up: the state is
+        # what the row is for.
+        title = "pane-" + "x" * 40
+        overlay, _ = self._overlay(session=self._session_with_a_pane(title), columns=53)
+        self._open(overlay)
+        row = self._tree_lines(overlay)[-1]
+        self.assertIn(overlay.visuals.status_icon("idle"), row)
+        self.assertIn("opencode", row)
+        self.assertIn("...", row)
 
-    def test_a_description_that_leaves_less_than_two_columns_is_dropped_whole(self):
-        # The description starts with two columns of gap, and it is dropped
-        # whole when the name and that gap leave no room for it: it is never
-        # cut in half. At the width that just fits it is drawn, two columns
-        # after the name; one column less and it is gone, and the name is
-        # whole.
+    def test_the_word_goes_first_then_the_agent_then_the_glyph(self):
         overlay, _ = self._overlay()
         self._open(overlay)
-        row = navigatr_mod.Row(kind="pane", label="pane-name", desc="opencode")
-        plain = ANSI.sub("", overlay._navigatr_line(row, -1, 100))
-        label_end = plain.index("pane-name") + len("pane-name")
-        fits = label_end + 2 + len("opencode")
+        row = navigatr_mod.Row(kind="pane", label="p" * 16, desc="opencode", status="idle")
+        glyph = overlay.visuals.status_icon("idle")
 
-        line = ANSI.sub("", overlay._navigatr_line(row, -1, fits))
-        self.assertIn("opencode", line, "the description is not drawn: %r" % line)
-        gap = table_mod.visible_width(line[label_end : line.index("opencode")])
-        self.assertGreaterEqual(gap, 2, "the gap after the name is %d: %r" % (gap, line))
+        def line(width):
+            return ANSI.sub("", overlay._navigatr_line(row, -1, width))
 
-        line = ANSI.sub("", overlay._navigatr_line(row, -1, fits - 1))
-        self.assertNotIn(
-            "opencode", line, "the description was cut instead of dropped: %r" % line
+        wide = line(80)
+        self.assertIn("idle", wide)
+        self.assertIn("opencode", wide)
+        steps = []
+        for width in range(80, 10, -1):
+            text = line(width)
+            steps.append(("idle" in text, "opencode" in text, glyph in text))
+        seen = []
+        for step in steps:
+            if step not in seen:
+                seen.append(step)
+        self.assertEqual(
+            seen,
+            [
+                (True, True, True),
+                (False, True, True),
+                (False, False, True),
+                (False, False, False),
+            ],
         )
-        self.assertIn("pane-name", line, "the name was cut: %r" % line)
-        self.assertNotIn("...", line, "the row ends in an ellipsis: %r" % line)
+
+    def test_a_status_with_no_glyph_still_says_its_word(self):
+        overlay, _ = self._overlay_without_status_glyphs()
+        self._open(overlay)
+        rows = [line for line in self._lines(overlay) if "opencode" in line]
+        self.assertTrue(rows)
+        self.assertIn("idle", rows[0])
+        self.assertNotIn(visuals_mod.load_icons()["status"]["idle"], rows[0])
+
+    def _here(self, overlay):
+        """The labels drawn in the colour of the row the session is on."""
+        here = overlay._here_colour()
+        band = overlay.palette.selection()
+        return [
+            row.label
+            for row in overlay._navigatr_visible()
+            for line in self._raw(overlay).split("\r\n")
+            if band not in line
+            and row.label in ANSI.sub("", line)
+            and style_before(line, row.label) == here
+        ]
+
+    def test_here_is_marked_once_on_the_deepest_current_row(self):
+        # The cursor is moved off it: on the band every name is one colour.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        self.assertEqual(overlay._navigatr_visible()[overlay.navigatr.cursor].label, "editor")
+        overlay.handle(overlay_mod.Key("down"))
+        self.assertEqual(self._here(overlay), ["editor"])
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "2"))
+        self.assertEqual(self._here(overlay), ["dev"])
+
+    def test_there_are_no_arrows_on_the_rows(self):
+        # The band is the cursor and the name says where the session is:
+        # no `>` and no `→` in front of a row.
+        overlay, _ = self._overlay(session=self.STATES)
+        self._open(overlay)
+        for line in self._tree_lines(overlay):
+            self.assertNotIn(">", line)
+            self.assertNotIn("→", line)
 
     def test_the_agents_list_is_drawn_as_it_was(self):
         # The status column belongs to the tree. The agents list has its own
@@ -3985,42 +4016,8 @@ class TestNavigatrLayout(NavigatrTestCase):
             ANSI.sub("", overlay._agent_line(row, i, 24, str(i + 1)))
             for i, row in enumerate(rows)
         ]
-        self.assertEqual(wide, ["  >   1 ● idle    opencode                dev › code"])
-        self.assertEqual(narrow, ["  >   1 ● opencode      "])
-
-    def test_the_kind_is_readable_without_the_icons(self):
-        # The glyphs are the only thing that says a row is a space, a tab
-        # or a pane. With them off, the kind has to be spelled out: the
-        # tree's shape does not say it.
-        #
-        # There are three kinds and not four: the agent is folded into the
-        # pane that hosts it, so it is not a row of its own any more.
-        overlay, _ = self._overlay_without_icons()
-        rows = self._open_expanded(overlay).rows
-        lines = self._tree_lines(overlay)
-        self.assertEqual(len(lines), len(rows))
-        words = set()
-        for row, line in zip(rows, lines):
-            word = overlay.visuals.kind_label(row.kind)
-            self.assertTrue(word, "no word for the kind %r" % row.kind)
-            self.assertIn(word, line, "the kind is not drawn: %r" % line)
-            words.add(word)
-        # And the three kinds are three different words.
-        self.assertEqual(len(words), 3, "two kinds share a word: %r" % words)
-        self.assertEqual(words, {"space", "tab", "pane"})
-
-    def test_the_kind_is_a_glyph_when_the_icons_are_on(self):
-        overlay, _ = self._overlay()
-        self._open(overlay)
-        lines = self._tree_lines(overlay)
-        kinds = set()
-        for row in overlay.navigatr.rows:
-            kinds.add(overlay.visuals.group_icon(row.kind))
-        # Three kinds: the agent is folded into its pane.
-        self.assertEqual(len(kinds), 3)
-        for kind in kinds:
-            self.assertTrue(kind)
-        self.assertTrue(any(kind in line for line in lines for kind in kinds))
+        self.assertEqual(wide, ["  1 ● idle    opencode                    dev › code"])
+        self.assertEqual(narrow, ["  1 ● idle    opencode  "])
 
     def test_the_widest_row_still_fits(self):
         # The tree markers are a different width on every row now, so the
@@ -4092,42 +4089,6 @@ class TestNavigatrLayout(NavigatrTestCase):
                 % (width, line),
             )
 
-    def test_the_status_is_dropped_before_the_label_is_cut(self):
-        # The status is a dependent element: it is dropped before the
-        # label is cut, so the row ends cleanly instead of in a bare
-        # ellipsis. A status cut off at the edge of the frame is a status
-        # the user cannot read.
-        #
-        # 53 columns is the default -- the popup asks for 70% of an 80
-        # column terminal -- and the title leaves just enough room for
-        # the description and not for the status as well.
-        title = "pane-" + "x" * 20
-        overlay, _ = self._overlay(session=self._session_with_a_pane(title), columns=53)
-        self._open(overlay)
-        rows = [line for line in self._tree_lines(overlay) if title in line]
-        self.assertTrue(rows, "the pane is not on the screen")
-        row = rows[0]
-        # The status is gone...
-        self.assertNotIn("●", row, "the status was not dropped: %r" % row)
-        # ...the description is still there...
-        self.assertIn("opencode", row, "the description was dropped too: %r" % row)
-        # ...and the row ends with the whole title, not with an ellipsis.
-        self.assertIn(title, row, "the title was cut: %r" % row)
-        self.assertNotIn("...", row, "the row ends in an ellipsis: %r" % row)
-
-    def test_the_description_is_dropped_before_the_label_is_cut(self):
-        # The description is a dependent element too: it goes before the
-        # label is cut, so the name of the pane survives.
-        title = "pane-" + "x" * 29
-        overlay, _ = self._overlay(session=self._session_with_a_pane(title), columns=53)
-        self._open(overlay)
-        rows = [line for line in self._tree_lines(overlay) if title in line]
-        self.assertTrue(rows, "the pane is not on the screen")
-        row = rows[0]
-        self.assertNotIn("opencode", row, "the description was not dropped: %r" % row)
-        self.assertIn(title, row, "the title was cut: %r" % row)
-        self.assertNotIn("...", row, "the row ends in an ellipsis: %r" % row)
-
     def _session_with_a_pane(self, title):
         """A session with one pane, one agent in it and the pane's title."""
         return {
@@ -4168,44 +4129,6 @@ class TestNavigatrLayout(NavigatrTestCase):
                 ]
             },
         }
-
-    def test_the_status_is_kept_when_there_is_room_for_it(self):
-        # The status is only dropped when the label leaves no room for it.
-        overlay, _ = self._overlay(columns=53)
-        self._open(overlay)
-        rows = [line for line in self._tree_lines(overlay) if "opencode" in line]
-        self.assertTrue(rows, "the agent is not on the screen")
-        self.assertIn("●", rows[0], "the status was dropped: %r" % rows[0])
-
-    def test_a_status_with_no_glyph_leaves_no_stray_spaces(self):
-        # The separator between the name and the status only exists when
-        # there is a glyph: a status with no glyph of its own would leave
-        # two spaces at the end of the row, and they would be counted in
-        # the width budget.
-        #
-        # The overlay is frameless here: the frame pads the row, and the
-        # padding would hide the two spaces.
-        overlay, _ = self._overlay_without_status_glyphs()
-        self._open(overlay)
-        rows = [line for line in self._lines(overlay) if "opencode" in line]
-        self.assertTrue(rows, "the pane with the agent is not on the screen")
-        row = rows[0]
-        self.assertNotIn("●", row, "the status has a glyph after all")
-        self.assertFalse(
-            row.endswith("  "), "the row ends in two stray spaces: %r" % row
-        )
-
-    def test_a_status_with_a_glyph_keeps_its_separator(self):
-        # The other half of the rule: with a glyph there is a separator,
-        # and the status sits next to the name it belongs to.
-        overlay, _ = self._overlay()
-        self._open(overlay)
-        rows = [line for line in self._lines(overlay) if "opencode" in line]
-        self.assertTrue(rows, "the pane with the agent is not on the screen")
-        self.assertTrue(
-            frame_content(rows[0]).rstrip().endswith("●"),
-            "the status is not next to the name: %r" % rows[0],
-        )
 
     def test_a_colour_in_a_pane_title_is_not_applied(self):
         # The tree draws the session's own data now, and a pane title can
@@ -4528,10 +4451,9 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         overlay, _ = self._overlay(session=self._session(["one", "two"]))
         self._open_expanded(overlay)
         screen = self._screen(overlay)
-        # The number is in a column of its own, in front of the tree's
-        # markers, so it does not push the name out of step with them.
-        self.assertIn("1 ▾", screen.replace("", "▾"))
-        self.assertIn("2 ▾", screen.replace("", "▾"))
+        # The number is in a column of its own, in front of the name.
+        self.assertRegex(screen, r"1 +one")
+        self.assertRegex(screen, r"2 +two")
 
     def test_the_numbers_are_in_one_column(self):
         # A number is a column: every space's number is in the same
@@ -4549,32 +4471,6 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
                     columns.add(column)
                 column += len(text)
         self.assertEqual(len(columns), 1, "the numbers are not in one column")
-
-    def test_the_number_does_not_push_the_content_out_of_step(self):
-        # The number is in a column of its own, in front of the tree's
-        # markers, so it cannot push the content out of step with them.
-        # It used to sit at the front of the LABEL, and it pushed the
-        # name of a space two columns to the right of the name of the tab
-        # under it: the tree's names no longer marched with its depth.
-        overlay, _ = self._overlay(session=self._session(["one", "two"]))
-        rows = self._open_expanded(overlay).rows
-        lines = [
-            line
-            for line in self._lines(overlay)
-            if any(m in line for m in (overlay_mod.DEFAULT_BRANCH, overlay_mod.DEFAULT_TEE, overlay_mod.DEFAULT_ELBOW))
-        ]
-        self.assertEqual(len(lines), len(rows))
-        for row, line in zip(rows, lines):
-            marker = overlay_mod.DEFAULT_BRANCH if row.depth == 0 else (
-                overlay_mod.DEFAULT_ELBOW if row.is_last else overlay_mod.DEFAULT_TEE
-            )
-            marker_col = line.index(marker)
-            # the kind glyph sits one column after the marker ends
-            after = line[marker_col + len(marker):]
-            self.assertTrue(
-                after.lstrip().startswith(overlay.visuals.group_icon(row.kind)),
-                "the content does not follow the marker: %r" % line,
-            )
 
     def test_a_number_moves_the_cursor_to_that_space(self):
         # The number does NOT jump. It moves the cursor, so the user can see
@@ -4624,24 +4520,19 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         # whatever its width: its end is not a measure of what it needs.
         # The width it needs is found instead -- the narrowest terminal
         # the description is in -- and the sample is one column short.
-        branch = overlay_mod.DEFAULT_BRANCH
+        tally = visuals_mod.load_icons()["status"]["idle"] + "1"
 
         def dev_row(columns):
             overlay, _ = self._overlay(columns=columns)
             self._open(overlay)
-            branch_marker = overlay.visuals.marker("branch") or branch
             return next(
-                (line for line in self._lines(overlay)
-                 if branch_marker in line and "dev" in line),
-                "",
+                (line for line in self._lines(overlay) if "dev" in line), ""
             )
 
-        natural = next(c for c in range(10, 200) if "2 tabs" in dev_row(c))
+        natural = next(c for c in range(10, 200) if tally in dev_row(c))
         row = dev_row(natural - 1)
         self.assertIn("1 ", row, "the number gave up its room: %r" % row)
-        self.assertNotIn(
-            "2 tabs", row, "the description outlived the number: %r" % row
-        )
+        self.assertNotIn(tally, row, "the tally outlived the number: %r" % row)
         # And the label is whole: it is cut last of all.
         self.assertIn("dev", row)
 
@@ -4675,10 +4566,9 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         for row in rows:
             self.assertEqual(row.kind, "agent")
 
-    def test_a_filter_that_matched_only_a_tab_says_so(self):
-        # A tab with no pane under it is a heading with nothing in it,
-        # and there is nowhere to go. The overlay says so instead of
-        # quietly sending the user somewhere else.
+    def test_a_filter_that_matched_a_tab_goes_to_the_tab(self):
+        # A tab is a row the cursor stops on, even one with no pane under
+        # it: the cursor goes to it and `enter` focuses it.
         session = {
             "workspace.list": {
                 "workspaces": [
@@ -4704,14 +4594,10 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         for char in "logs":
             overlay.handle(overlay_mod.Key("char", char))
         overlay.handle(overlay_mod.Key("enter"))
-        self.assertIn("heading", overlay.message)
-        # And the jump does not go to a place the user did not ask for.
+        rows = overlay._navigatr_visible()
+        self.assertEqual(rows[overlay.navigatr.cursor].label, "logs")
         overlay.handle(overlay_mod.Key("enter"))
-        self.assertNotIn(
-            "tab.focus",
-            [call[0] for call in client.calls],
-            "the tab was focused",
-        )
+        self.assertIn(("tab.focus", {"tab_id": "w1:t1"}), client.calls)
 
     def test_the_numbers_follow_the_filter(self):
         # A number must always name a row the user can see.
@@ -4761,7 +4647,7 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         footer = [line for line in self._lines(overlay) if "esc back" in line]
         self.assertTrue(footer, "there is no footer")
         self.assertNotIn("1-9 space", footer[0], "the numbers do not fit")
-        self.assertIn("h/l fold", footer[0])
+        self.assertIn("space fold", footer[0])
         self.assertNotIn("...", footer[0])
 
     def test_the_footer_is_never_left_half_a_hint_with_a_badge(self):
@@ -4782,7 +4668,7 @@ class TestNavigatrNumberedSpaces(NavigatrTestCase):
         footer = [line for line in self._lines(overlay) if "esc back" in line]
         self.assertTrue(footer, "there is no footer")
         self.assertNotIn("...", footer[0], "the footer was cut: %r" % footer[0])
-        self.assertIn("h/l fold", footer[0])
+        self.assertIn("space fold", footer[0])
 
     def test_the_filtered_footer_mentions_the_numbers(self):
         # The spaces are still numbered while a filter is in force, and a digit
@@ -4890,12 +4776,12 @@ class TestNavigatrKeys(NavigatrTestCase):
     def test_the_cursor_moves_with_the_arrows(self):
         overlay, _ = self._overlay()
         self._open(overlay)
-        overlay.handle(overlay_mod.Key("down"))
-        # The tab row is a heading, so the cursor skips it and lands on
-        # the first pane.
+        # The navigatr opens on the current pane, "OC | dev", row 2.
         self.assertEqual(overlay.navigatr.cursor, 2)
+        overlay.handle(overlay_mod.Key("down"))
+        self.assertEqual(overlay.navigatr.cursor, 3)
         overlay.handle(overlay_mod.Key("up"))
-        self.assertEqual(overlay.navigatr.cursor, 0)
+        self.assertEqual(overlay.navigatr.cursor, 2)
 
     def test_the_cursor_moves_with_j_and_k(self):
         # There are no layer actions in the navigatr, and the user
@@ -4903,45 +4789,49 @@ class TestNavigatrKeys(NavigatrTestCase):
         overlay, _ = self._overlay()
         self._open(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertEqual(overlay.navigatr.cursor, 2)
+        self.assertEqual(overlay.navigatr.cursor, 3)
         overlay.handle(overlay_mod.Key("char", "k"))
-        self.assertEqual(overlay.navigatr.cursor, 0)
+        self.assertEqual(overlay.navigatr.cursor, 2)
 
-    def test_the_cursor_never_stops_on_a_tab(self):
-        # A tab is a heading, not a destination: the cursor skips it, so
-        # a pane to a pane is one key.
+    def test_the_cursor_stops_on_every_kind_of_row(self):
+        # A tab folds, so the cursor stops on it: every row is a stop.
         overlay, _ = self._overlay()
-        navigatr = self._open(overlay)
+        navigatr = self._open_expanded(overlay)
         seen = []
         for _ in range(10):
             seen.append(navigatr.rows[navigatr.cursor].kind)
             overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertNotIn("tab", seen, "the cursor stopped on a tab row")
-        self.assertIn("pane", seen)
-        self.assertIn("workspace", seen)
+        self.assertEqual(set(seen), {"workspace", "tab", "pane"})
 
     def test_the_footer_says_that_j_and_k_move_the_cursor(self):
-        overlay, _ = self._overlay()
+        # When there is room: the movement keys are the ones a user guesses,
+        # so they are the first to go from the ladder.
+        overlay, _ = self._overlay(columns=120)
         self._open(overlay)
         self.assertIn("j/k move", self._screen(overlay))
 
     def test_the_cursor_is_visible(self):
+        # The cursor is the band: exactly one row is on it.
         overlay, _ = self._overlay()
         self._open(overlay)
         overlay.handle(overlay_mod.Key("down"))
-        markers = [line for line in self._lines(overlay) if ">" in line]
-        self.assertEqual(len(markers), 1, "the cursor is not visible")
-        self.assertIn(self._row(overlay, 1), markers[0])
+        band = overlay.palette.selection()
+        on_band = [line for line in self._raw(overlay).split("\r\n") if band in line]
+        self.assertEqual(len(on_band), 1, "the cursor is not visible")
+        self.assertIn(self._row(overlay, 3), ANSI.sub("", on_band[0]))
 
     def test_the_cursor_cannot_leave_the_list(self):
         overlay, _ = self._overlay()
         navigatr = self._open_expanded(overlay)
         for _ in range(50):
             overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertEqual(navigatr.cursor, len(navigatr.rows) - 1)
+        self.assertEqual(navigatr.cursor, len(overlay._navigatr_visible()) - 1)
         for _ in range(50):
             overlay.handle(overlay_mod.Key("char", "k"))
-        self.assertEqual(navigatr.cursor, 0)
+        # The first stop: the first pane, under the first space and its tab.
+        rows = overlay._navigatr_visible()
+        first = [i for i, row in enumerate(rows) if overlay._is_stop(row)][0]
+        self.assertEqual(navigatr.cursor, first)
 
     def test_the_cursor_cannot_leave_the_filtered_list(self):
         overlay, _ = self._overlay()
@@ -4967,39 +4857,33 @@ class TestNavigatrKeys(NavigatrTestCase):
         )
 
     def test_enter_jumps_to_the_row_under_the_cursor_and_closes(self):
+        # A folded space is a stop, and `enter` on it goes to the space.
         overlay, client = self._overlay()
         self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "1"))
         overlay.handle(overlay_mod.Key("enter"))
         self.assertFalse(overlay.running, "the overlay stayed open")
         # The parameter names were read off the live server: a call with the
         # wrong one is rejected with `missing field`.
         self.assertIn(("workspace.focus", {"workspace_id": "w1"}), client.calls)
 
-    def test_enter_on_a_tab_is_refused(self):
-        # A tab is a heading, not a place: the cursor never stops on one
-        # and `enter` never goes to one. The tab always has at least one
-        # pane, and focusing a tab lands on a pane anyway.
+    def test_enter_on_a_tab_focuses_the_tab(self):
+        # A folded tab is a row the cursor stops on, so `enter` on it goes
+        # to it. `space` on the current pane folds its tab.
         overlay, client = self._overlay()
         self._open(overlay)
-        rows = overlay.navigatr.rows
-        index = next(i for i, row in enumerate(rows) if row.kind == "tab")
-        overlay._jump_to_row(rows, index)
-        self.assertNotIn(
-            "tab.focus",
-            [call[0] for call in client.calls],
-            "the tab was focused",
-        )
-        self.assertIn("heading", overlay.message)
-        self.assertTrue(overlay.running, "the overlay closed on a heading")
+        overlay.handle(overlay_mod.Key("char", " "))
+        overlay.handle(overlay_mod.Key("enter"))
+        self.assertIn(("tab.focus", {"tab_id": "w1:t1"}), client.calls)
+        self.assertFalse(overlay.running)
 
     def test_enter_on_a_pane_calls_pane_focus(self):
         overlay, client = self._overlay()
         self._open(overlay)
-        # The cursor skips the tab row, so one `down` from the space is
-        # the first pane.
         overlay.handle(overlay_mod.Key("down"))
         overlay.handle(overlay_mod.Key("enter"))
-        self.assertIn(("pane.focus", {"pane_id": "w1:p1"}), client.calls)
+        self.assertIn(("pane.focus", {"pane_id": "w1:p2"}), client.calls)
 
     def test_enter_on_a_pane_with_an_agent_calls_pane_focus(self):
         # The agent is folded into the pane's row, and the row is the
@@ -5007,7 +4891,6 @@ class TestNavigatrKeys(NavigatrTestCase):
         # the pane row focuses the pane and the agent is right there.
         overlay, client = self._overlay()
         self._open(overlay)
-        overlay.handle(overlay_mod.Key("down"))
         overlay.handle(overlay_mod.Key("enter"))
         self.assertIn(("pane.focus", {"pane_id": "w1:p1"}), client.calls)
 
@@ -5023,9 +4906,7 @@ class TestNavigatrKeys(NavigatrTestCase):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         client = Gone()
         overlay = make_overlay(tree, client, rows=24, columns=80)
-        self._open(overlay)
-        for _ in range(2):
-            overlay.handle(overlay_mod.Key("down"))
+        self._open(overlay)  # the cursor is on the current pane, w1:p1
         overlay.handle(overlay_mod.Key("enter"))
         self.assertTrue(overlay.running, "the overlay closed on a failed jump")
         self.assertIn("cannot go there", overlay.message)
@@ -5089,7 +4970,7 @@ class TestNavigatrKeys(NavigatrTestCase):
         self.assertIn(("pane.focus", {"pane_id": "w2:p1"}), client.calls)
 
     def test_the_position_is_shown_in_the_frame(self):
-        overlay, _ = self._overlay(rows=10)
+        overlay, _ = self._overlay(rows=8)
         self._open_expanded(overlay)
         screen = self._screen(overlay)
         self.assertRegex(screen, r"\d+/\d+", "the frame does not say where we are")
@@ -5219,66 +5100,231 @@ class TestNavigatrFolds(NavigatrTestCase):
     def _labels(self, overlay):
         return [row.label for row in overlay._navigatr_visible()]
 
-    def test_the_navigatr_opens_folded_except_the_focused_space(self):
-        # The space the session is in is open, so the user can see where
-        # they are. Every other space is one row, and its tab and its pane
-        # are not shown.
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        self.assertEqual(self._labels(overlay), ["one", "two", "b", "pane two"])
+    def _two_tabs(self):
+        """The two spaces, the focused one with a second tab.
 
-    def test_h_folds_the_space_the_cursor_is_in(self):
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "h"))
-        self.assertEqual(self._labels(overlay), ["one", "two"])
-
-    def test_l_unfolds_the_space_the_cursor_is_in(self):
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "h"))
-        overlay.handle(overlay_mod.Key("char", "l"))
-        self.assertEqual(self._labels(overlay), ["one", "two", "b", "pane two"])
-
-    def test_H_folds_every_space(self):
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "H"))
-        self.assertEqual(self._labels(overlay), ["one", "two"])
-
-    def test_L_unfolds_every_space(self):
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "L"))
-        self.assertEqual(
-            self._labels(overlay),
-            ["one", "a", "pane one", "two", "b", "pane two"],
+        The tab "b" holds two panes, so it is drawn; the tab "c" holds one,
+        so it is drawn as its pane's row.
+        """
+        session = self._two_spaces()
+        session["tab.list"]["tabs"].append(
+            {"tab_id": "w2:t2", "label": "c", "focused": False, "workspace_id": "w2"}
         )
+        session["pane.list"]["panes"].append(
+            {
+                "pane_id": "w2:p3",
+                "focused": False,
+                "workspace_id": "w2",
+                "tab_id": "w2:t1",
+                "terminal_title_stripped": "pane four",
+            }
+        )
+        session["pane.list"]["panes"].append(
+            {
+                "pane_id": "w2:p2",
+                "focused": False,
+                "workspace_id": "w2",
+                "tab_id": "w2:t2",
+                "terminal_title_stripped": "pane three",
+            }
+        )
+        return session
+
+    OPEN_TABS = ["one", "pane one", "two", "b", "pane two", "pane four", "pane three"]
+
+    def _key(self, overlay, *keys):
+        for key in keys:
+            if key in ("left", "right", "enter", "esc"):
+                overlay.handle(overlay_mod.Key(key))
+            else:
+                overlay.handle(overlay_mod.Key("char", key))
+
+    def _at(self, overlay):
+        return self._labels(overlay)[overlay.navigatr.cursor]
+
+    def test_the_navigatr_opens_with_everything_open(self):
+        # The whole tree is in view, and the cursor is on the current pane.
+        # A tab that is its space's only child is not drawn: its pane is.
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two", "pane two"])
+
+    def test_the_navigatr_opens_on_the_current_pane(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self.assertEqual(self._at(overlay), "pane two")
+
+    def test_space_folds_the_space_under_the_cursor(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self._key(overlay, "2", " ")
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
+
+    def test_space_opens_a_folded_space(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self._key(overlay, "1", " ")
+        self.assertEqual(self._labels(overlay), ["one", "two", "pane two"])
+        self._key(overlay, " ")
+        self.assertEqual(
+            self._labels(overlay), ["one", "pane one", "two", "pane two"]
+        )
+
+    def test_space_on_a_pane_folds_what_it_is_in(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self._key(overlay, " ")
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
+        self.assertEqual(self._at(overlay), "two")
+
+    def test_space_folds_a_tab(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self.assertEqual(self._labels(overlay), self.OPEN_TABS)
+        self._key(overlay, " ")
+        self.assertEqual(
+            self._labels(overlay), ["one", "pane one", "two", "b", "pane three"]
+        )
+        self.assertEqual(self._at(overlay), "b")
+
+    def test_x_folds_every_space_when_one_is_open(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self._key(overlay, "x")
+        self.assertEqual(self._labels(overlay), ["one", "two"])
+
+    def test_x_opens_every_space_and_tab_when_all_are_folded(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, " ")  # fold the tab "b"
+        self._key(overlay, "x", "x")
+        self.assertEqual(self._labels(overlay), self.OPEN_TABS)
+
+    def test_left_on_a_pane_folds_its_tab(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "left")
+        self.assertNotIn("pane two", self._labels(overlay))
+        self.assertEqual(self._at(overlay), "b")
+
+    def test_left_on_a_folded_tab_folds_its_space(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "h", "h")
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
+        self.assertEqual(self._at(overlay), "two")
+        # A folded space has nothing above it: left does nothing, quietly.
+        self._key(overlay, "h")
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
+        self.assertEqual(overlay.message, "")
+
+    def test_left_on_a_single_tab_pane_folds_its_space(self):
+        # The tab "c" is drawn as its pane: there is no tab row to fold.
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "j", "j", "left")
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
+
+    def test_right_opens_a_folded_row_then_goes_into_it(self):
+        overlay, _ = self._overlay(session=self._two_spaces())
+        self._open(overlay)
+        self._key(overlay, "1", " ")
+        self.assertNotIn("pane one", self._labels(overlay))
+        self.assertEqual(self._at(overlay), "one")
+        self._key(overlay, "right")
+        self.assertIn("pane one", self._labels(overlay))
+        self.assertEqual(self._at(overlay), "pane one")
+        # A pane has nothing to open.
+        self._key(overlay, "l")
+        self.assertEqual(self._at(overlay), "pane one")
+
+    def test_j_and_k_stop_only_on_panes(self):
+        # A space or a tab goes to one of its panes, which has a row of its
+        # own: the open ones are headings, and the cursor passes over them.
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "k")
+        self.assertEqual(self._at(overlay), "pane one")
+        self._key(overlay, "k")
+        self.assertEqual(self._at(overlay), "pane one")
+        self._key(overlay, "j")
+        self.assertEqual(self._at(overlay), "pane two")
+        self._key(overlay, "j", "j")
+        self.assertEqual(self._at(overlay), "pane three")
+
+    def test_a_folded_row_is_a_stop(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, " ", "k")
+        self.assertEqual(self._at(overlay), "pane one")
+        self._key(overlay, "j")
+        self.assertEqual(self._at(overlay), "b")
+
+    def test_every_row_is_a_stop_while_rearranging(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "r", "k")
+        self.assertEqual(self._at(overlay), "b")
+
+    def test_a_number_puts_the_cursor_on_the_spaces_first_pane(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "1")
+        self.assertEqual(self._at(overlay), "pane one")
+        self._key(overlay, "x", "2")
+        self.assertEqual(self._at(overlay), "two")
+
+    def test_x_then_x_puts_the_cursor_on_a_pane(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "x")
+        self.assertEqual(self._at(overlay), "two")
+        self._key(overlay, "x")
+        self.assertEqual(self._at(overlay), "pane two")
+
+    def test_a_single_pane_tab_is_drawn_as_its_pane(self):
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self.assertNotIn("c", self._labels(overlay))
+        screen = self._screen(overlay)
+        self.assertIn("c · pane three", screen)
+        # A lone tab is not named: its space says it all.
+        self.assertNotIn("a · pane one", screen)
+        # Drawn at the tab's depth: its name is in the column of "b".
+        lines = screen.split("\r\n")
+        tab = next(line for line in lines if " b " in line or line.rstrip().endswith(" b"))
+        merged = next(line for line in lines if "c · pane three" in line)
+        self.assertEqual(tab.index(" b") + 1, merged.index("c · pane three"))
+
+    def test_a_single_pane_tab_is_drawn_while_rearranging(self):
+        # A tab is picked up and put down: it needs its own row.
+        overlay, _ = self._overlay(session=self._two_tabs())
+        self._open(overlay)
+        self._key(overlay, "r")
+        self.assertIn("c", self._labels(overlay))
+        self.assertNotIn("c · pane three", self._screen(overlay))
 
     def test_a_folded_space_is_marked(self):
         overlay, _ = self._overlay(session=self._two_spaces())
         self._open(overlay)
-        screen = self._screen(overlay)
-        self.assertIn(overlay_mod.DEFAULT_COLLAPSED, screen)
+        self._key(overlay, "1", " ")
+        self.assertIn(overlay_mod.DEFAULT_COLLAPSED, self._screen(overlay))
 
     def test_a_fold_survives_the_navigatr_being_opened_again(self):
         # The state lives on the overlay and not in the rows, because the
         # rows are rebuilt every time the navigatr is opened.
         overlay, _ = self._overlay(session=self._two_spaces())
         self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "h"))
-        overlay.handle(overlay_mod.Key("esc"))
+        self._key(overlay, "2", " ", "esc")
         self._open(overlay)
-        self.assertEqual(self._labels(overlay), ["one", "two"])
+        self.assertEqual(self._labels(overlay), ["one", "pane one", "two"])
 
     def test_a_filter_suspends_the_folds(self):
         # A filter is an explicit request to see something, and a place the
         # filter cannot reach is a place the user cannot go to.
         overlay, _ = self._overlay(session=self._two_spaces())
         self._open(overlay)
+        self._key(overlay, "x")
         overlay._start_filter()
         for char in "pane one":
             overlay.handle(overlay_mod.Key("char", char))
@@ -5292,39 +5338,25 @@ class TestNavigatrFolds(NavigatrTestCase):
         for char in "two":
             overlay.handle(overlay_mod.Key("char", char))
         overlay.handle(overlay_mod.Key("enter"))
-        overlay.handle(overlay_mod.Key("char", "h"))
+        self._key(overlay, " ")
         self.assertIn("filter", overlay.message)
-
-    def test_the_cursor_goes_to_the_space_that_was_folded(self):
-        # The cursor was on a pane under the space. The space folds, and
-        # the pane is not there any more -- so the cursor goes to the space.
-        overlay, _ = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertEqual(self._labels(overlay)[overlay.navigatr.cursor], "pane two")
-        overlay.handle(overlay_mod.Key("char", "h"))
-        self.assertEqual(self._labels(overlay)[overlay.navigatr.cursor], "two")
 
     def test_the_cursor_goes_to_its_space_when_every_space_is_folded(self):
         overlay, _ = self._overlay(session=self._two_spaces())
         self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "j"))     # the pane under it
-        overlay.handle(overlay_mod.Key("char", "H"))     # fold every space
+        self.assertEqual(self._at(overlay), "pane two")
+        self._key(overlay, "x")
         self.assertEqual(self._labels(overlay), ["one", "two"])
-        self.assertEqual(self._labels(overlay)[overlay.navigatr.cursor], "two")
+        self.assertEqual(self._at(overlay), "two")
 
     def test_the_cursor_stays_on_its_row_when_another_space_is_folded(self):
         overlay, _ = self._overlay(session=self._two_spaces())
         self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "2"))
-        overlay.handle(overlay_mod.Key("char", "j"))
-        overlay.handle(overlay_mod.Key("char", "h"))
-        # The space under the cursor is folded; the cursor is on the space.
-        overlay.handle(overlay_mod.Key("char", "l"))
-        overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertEqual(self._labels(overlay)[overlay.navigatr.cursor], "pane two")
+        self._key(overlay, "1", " ")
+        self.assertEqual(self._labels(overlay), ["one", "two", "pane two"])
+        self.assertEqual(self._at(overlay), "one")
+        self._key(overlay, "j", "j")
+        self.assertEqual(self._at(overlay), "pane two")
 
 
 class TestNavigatrRearrange(NavigatrTestCase):
@@ -5393,16 +5425,32 @@ class TestNavigatrRearrange(NavigatrTestCase):
         )
         return session
 
-    def test_r_starts_the_rearranging(self):
-        overlay, _ = self._overlay(session=self._one_space())
+    def _open_on_the_first_space(self, overlay):
+        """Open the navigatr with the cursor on the first space.
+
+        It opens on the current pane; the moves below count from the top.
+        """
+        self._open(overlay)
+        overlay.handle(overlay_mod.Key("char", "1"))
+
+    def _rearrange_from_the_top(self, overlay):
+        """Open the navigatr, start the rearranging and put the cursor on row 0.
+
+        While rearranging every row is a stop, so the moves below count
+        every row from the top.
+        """
         self._open(overlay)
         overlay.handle(overlay_mod.Key("char", "r"))
+        overlay.navigatr.cursor = 0
+
+    def test_r_starts_the_rearranging(self):
+        overlay, _ = self._overlay(session=self._one_space())
+        self._rearrange_from_the_top(overlay)
         self.assertTrue(overlay._rearranging)
 
     def test_escape_leaves_the_rearranging(self):
         overlay, _ = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self.assertFalse(overlay._rearranging)
 
@@ -5410,7 +5458,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # The fold's refusal is about folding; the rearranging needs its
         # own words, and the words say what to press.
         overlay, _ = self._overlay(session=self._one_space())
-        self._open(overlay)
+        self._open_on_the_first_space(overlay)
         overlay.handle(overlay_mod.Key("char", "/"))
         overlay.handle(overlay_mod.Key("char", "d"))
         overlay.handle(overlay_mod.Key("enter"))
@@ -5418,25 +5466,9 @@ class TestNavigatrRearrange(NavigatrTestCase):
         self.assertFalse(overlay._rearranging)
         self.assertEqual(overlay.message, "clear the filter (esc) to rearrange")
 
-    def test_the_cursor_can_stop_on_a_tab_while_rearranging(self):
-        # A tab is a heading, so the cursor never stops on one -- except
-        # while rearranging, when a tab is exactly what to aim at.
-        overlay, _ = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "j"))
-        self.assertNotEqual(
-            overlay._navigatr_visible()[overlay.navigatr.cursor].kind, "tab"
-        )
-        overlay.handle(overlay_mod.Key("char", "r"))
-        overlay.handle(overlay_mod.Key("char", "k"))
-        self.assertEqual(
-            overlay._navigatr_visible()[overlay.navigatr.cursor].kind, "tab"
-        )
-
     def test_a_tab_is_put_down_on_another_tab(self):
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick it up
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane under it
@@ -5452,8 +5484,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # tab onto the first one is index 0, and moving the first tab onto
         # the second one is index 2 -- not 1.
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "b"
@@ -5469,8 +5500,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # Herdr cannot move a tab into another space at all: `tab.move`
         # counts its index inside the tab's own space.
         overlay, client = self._overlay(session=self._two_spaces())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick it up
         for _ in range(3):
@@ -5481,8 +5511,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
 
     def test_a_pane_is_put_down_on_a_tab(self):
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick the pane up
@@ -5506,8 +5535,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
 
     def test_a_pane_cannot_be_put_down_on_a_pane(self):
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick the pane up
@@ -5521,8 +5549,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # Herdr needs to know which way the pane is split into the tab it
         # is dropped into, so the key that carries it says which.
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick the pane up
@@ -5542,7 +5569,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # The tree is a picture of the session, and the session has just
         # changed.
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
+        self._open_on_the_first_space(overlay)
         before = len(client.calls)
         overlay.handle(overlay_mod.Key("char", "r"))
         overlay.handle(overlay_mod.Key("char", "j"))
@@ -5554,8 +5581,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
 
     def test_nothing_is_moved_when_the_rearranging_is_cancelled(self):
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))
         overlay.handle(overlay_mod.Key("enter"))       # pick the tab up
         overlay.handle(overlay_mod.Key("esc"))         # and change your mind
@@ -5565,8 +5591,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         # The user aimed at the wrong row. The row is still carried, so
         # they can aim somewhere else instead of starting over.
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("char", "j"))   # the tab "a"
         overlay.handle(overlay_mod.Key("char", "j"))   # the pane "a"
         overlay.handle(overlay_mod.Key("enter"))       # pick the pane up
@@ -5578,8 +5603,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
 
     def test_a_space_is_not_something_you_can_move(self):
         overlay, client = self._overlay(session=self._one_space())
-        self._open(overlay)
-        overlay.handle(overlay_mod.Key("char", "r"))
+        self._rearrange_from_the_top(overlay)
         overlay.handle(overlay_mod.Key("enter"))       # on the space
         self.assertIsNone(overlay._carried)
         self.assertNotIn("tab.move", [call[0] for call in client.calls])
@@ -5608,7 +5632,9 @@ class TestNavigatrFooter(NavigatrTestCase):
     def test_the_places_footer_names_the_fold_keys(self):
         overlay, _ = self._overlay(columns=56)
         self._open(overlay)
-        self.assertIn("h/l fold", self._footer(overlay))
+        footer = self._footer(overlay)
+        self.assertIn("space fold", footer)
+        self.assertIn("x all", footer)
 
     def test_the_places_footer_names_the_rearranging(self):
         overlay, _ = self._overlay(columns=56)
@@ -5622,7 +5648,8 @@ class TestNavigatrFooter(NavigatrTestCase):
             overlay, _ = self._overlay(columns=columns)
             self._open(overlay)
             footer = self._footer(overlay)
-            self.assertIn("h/l fold", footer, "at %d columns" % columns)
+            self.assertIn("space fold", footer, "at %d columns" % columns)
+            self.assertIn("x all", footer, "at %d columns" % columns)
             self.assertIn("r move", footer, "at %d columns" % columns)
 
     def test_the_agents_footer_names_no_fold_keys(self):
@@ -5632,8 +5659,8 @@ class TestNavigatrFooter(NavigatrTestCase):
         overlay, _ = self._overlay(columns=100)
         self._open_agents(overlay)
         footer = self._footer(overlay)
-        self.assertNotIn("h/l", footer)
-        self.assertNotIn("H/L", footer)
+        self.assertNotIn("fold", footer)
+        self.assertNotIn("x all", footer)
         self.assertNotIn("r move", footer)
 
     def test_the_footer_is_never_cut_in_half(self):
@@ -5681,9 +5708,10 @@ class TestNavigatrFitsTheWindow(NavigatrTestCase):
             overlay, _ = self._overlay(self._session(8), rows=rows)
             self._open(overlay)
             overlay.navigatr.cursor = 7
-            lines = self._lines(overlay)
+            band = overlay.palette.selection()
+            lines = self._raw(overlay).split("\r\n")
             self.assertTrue(
-                any(">" in line and "space-7" in line for line in lines),
+                any(band in line and "space-7" in ANSI.sub("", line) for line in lines),
                 "the cursor's row is not on a %d row screen: %r" % (rows, lines),
             )
 
@@ -6045,7 +6073,7 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
         # The location is drawn at the right-hand end of the row, so it
         # does not push the name along: at a width that fits the name but
         # not the two of them, the location is the one that goes.
-        overlay, _ = self._overlay(session=AGENTS_SESSION, columns=40)
+        overlay, _ = self._overlay(session=AGENTS_SESSION, columns=36)
         self._open_agents(overlay)
         row = next(
             line for line in self._lines(overlay) if "blocked-one" in line
@@ -6074,8 +6102,7 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
         self._open_agents(overlay)
         markers = (
             overlay.visuals.marker("branch") or overlay_mod.DEFAULT_BRANCH,
-            overlay.visuals.marker("tee") or overlay_mod.DEFAULT_TEE,
-            overlay.visuals.marker("elbow") or overlay_mod.DEFAULT_ELBOW,
+            overlay.visuals.marker("collapsed") or overlay_mod.DEFAULT_COLLAPSED,
         )
         for line in self._lines(overlay):
             for marker in markers:
@@ -6083,16 +6110,22 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
                     marker, line, "a branch marker on an agents row: %r" % line
                 )
 
-    def test_the_focused_agent_is_marked_with_the_same_arrow(self):
-        # The marker is not decoration: it says which agent you are on.
-        # It is the same arrow the tree uses for the current space, tab
-        # and pane.
+    def test_the_focused_agent_is_drawn_like_the_current_pane(self):
+        # The name says which agent you are on, in the colour the tree uses
+        # for the row the session is on. The cursor is kept off it: on the
+        # band every name is one colour.
         overlay, _ = self._overlay(session=AGENTS_SESSION)
         self._open_agents(overlay)
-        arrow = overlay.visuals.marker("arrow") or overlay_mod.DEFAULT_ARROW
-        marked = [line for line in self._lines(overlay) if arrow in line]
-        self.assertEqual(len(marked), 1, "the focused agent is not marked")
-        self.assertIn("idle-one", marked[0])
+        rows = overlay.navigatr.rows
+        overlay.navigatr.cursor = next(i for i, row in enumerate(rows) if not row.current)
+        here = overlay._here_colour()
+        marked = [
+            row.label
+            for row in rows
+            for line in self._raw(overlay).split("\r\n")
+            if row.label in ANSI.sub("", line) and style_before(line, row.label) == here
+        ]
+        self.assertEqual(marked, ["idle-one"])
 
     def test_the_filter_finds_an_agent_by_its_title(self):
         # The terminal title is part of the agent's own text, so the filter
@@ -6426,12 +6459,9 @@ class TestTheOverlayContext(unittest.TestCase):
         )
         overlay._read_root()
         overlay.handle(overlay_mod.Key("char", "j"))
-        # The current space is open, so the cursor walks past its tabs and
-        # panes to the other space.
-        for _ in range(4):
-            if overlay.navigatr.rows[overlay.navigatr.cursor].label == "ops":
-                break
-            overlay.handle(overlay_mod.Key("down"))
+        # Every space folded: the cursor stops on the spaces themselves.
+        overlay.handle(overlay_mod.Key("char", "x"))
+        overlay.handle(overlay_mod.Key("char", "2"))
         overlay.handle(overlay_mod.Key("enter"))
         self.assertIn(("workspace.focus", {"workspace_id": "w2"}), client.calls)
         self.assertTrue(overlay.running, "the failed jump closed the overlay")

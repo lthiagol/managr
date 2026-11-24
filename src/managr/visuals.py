@@ -41,6 +41,7 @@ from .merge import PLUGIN
 # The escape sequences the overlay writes.
 RESET = "\x1b[0m"
 BOLD = "\x1b[1m"
+UNDERLINE = "\x1b[4m"
 DIM = "\x1b[2m"
 
 # The two backgrounds the accent is checked against. The popup is drawn over
@@ -170,7 +171,7 @@ KNOWN_SETTINGS = ("accent", "icons", "frame", "theme")
 # that is not one of these is dropped with a word; the glyph *names* inside
 # a section are free, because a user may add a glyph for a layer of their
 # own.
-KNOWN_ICON_SECTIONS = ("layer", "tui", "group", "kind", "marker", "status")
+KNOWN_ICON_SECTIONS = ("layer", "tui", "group", "marker", "status")
 
 # Where the settings and the glyphs live.
 SETTINGS_FILE = "visuals.toml"
@@ -312,6 +313,7 @@ class Palette:
         self.warn = foreground(colours.get("warn") or WARN_COLOUR)
         self.reset = RESET
         self.bold = BOLD
+        self.underline = UNDERLINE
         self.dim = DIM
 
     def on_selection(self):
@@ -607,19 +609,6 @@ class Visuals:
             return ""
         return self.icons.get("group", {}).get(group, "")
 
-    def kind_label(self, kind):
-        """The word that says what kind of thing a row is.
-
-        It is the fallback for the glyph: `icons = false` turns the font's
-        glyphs off, and the kind of a row -- a space, a tab, a pane, an
-        agent -- has to stay readable, because the tree's own shape does
-        not say it. A tab and a pane are drawn with the same markers.
-
-        Unlike the glyphs, this is plain text, so it is not turned off by
-        `icons = false`: it is what the glyph is replaced *by*.
-        """
-        return self.icons.get("kind", {}).get(kind, "")
-
     def status_colour(self, category):
         """The colour for an agent status, from the category's name.
 
@@ -643,21 +632,6 @@ class Visuals:
             "idle": self.palette.hint,
             "unknown": self.palette.hint,
         }.get(category, self.palette.hint)
-
-    def kind_colour(self, kind):
-        """The colour for a row's kind marker, by how deep the row is.
-
-        The tree's shape already says how deep a row is, so the marker
-        does not have to: it says what KIND of thing the row is, and the
-        colour says how far down it is. The deeper the row, the brighter
-        the marker -- so the leaves, which are the things you can jump
-        to, stand out and the structure recedes.
-        """
-        return {
-            "workspace": self.palette.hint,
-            "tab": self.palette.chord,
-            "pane": self.palette.accent,
-        }.get(kind, self.palette.hint)
 
     def status_icon(self, status):
         """The glyph for an agent status, or "" when there is none.

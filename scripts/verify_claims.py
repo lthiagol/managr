@@ -533,48 +533,15 @@ def check_live_outside_guard_is_real():
     )
 
 
-def check_live_open_cursor_guard_is_real():
-    """Open the navigatr one row down and confirm the live check's count follows it.
-
-    The count starts where the overlay's open leaves the cursor, not on the
-    first row, so a cursor the open puts elsewhere changes the count.
-    """
-    check_revert(
-        "a navigatr that opens one row down changes the live check's count",
-        [(
-            "src/managr/overlay.py",
-            "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n",
-            "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n"
-            "        self.navigatr.cursor = 1\n",
-        )],
-        "test_live_check.py",
-        "the cursor the navigatr opens on",
-    )
-
-
 def check_live_count_from_cursor_guard_is_real():
-    """Count from the first row when the navigatr opens elsewhere, and confirm the test catches it.
-
-    The cursor the open leaves is the one the count starts from. A count that
-    assumes the first row lands on a pane once the open has moved the cursor.
-    """
+    """Count from the first row when the navigatr opens on the current pane."""
     check_revert(
-        "a live check that assumes the first row lands on a pane",
+        'a live check that counts from the first row',
         [
-            (
-                "src/managr/overlay.py",
-                "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n",
-                "        self.navigatr = navigatr_mod.fetch(self.context.client, kind=kind)\n"
-                "        self.navigatr.cursor = 1\n",
-            ),
-            (
-                "scripts/live_check.py",
-                "    moves = stops.index(targets[0]) - stops.index(cursor)",
-                "    moves = stops.index(targets[0])",
-            ),
+            ('scripts/live_check.py', '    return targets[0] - surface.navigatr.cursor', '    return targets[0]'),
         ],
-        "test_live_check.py",
-        "the count of the live check from the first row",
+        'test_live_check.py',
+        'the count of the live check from the cursor',
     )
 
 
@@ -1482,21 +1449,13 @@ def check_navigatr_tree_guard_is_real():
 
 
 def check_navigatr_cursor_guard_is_real():
-    """Let the cursor point past the end of the list.
-
-    A cursor past the end points at nothing: the user presses Enter and
-    the overlay jumps nowhere.
-    """
+    """Let the cursor point past the end of the list."""
     check_revert(
-        "a cursor that leaves the list fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "            self.navigatr.cursor = self._selectable_row(\n"
-            "                visible, max(0, min(self.navigatr.cursor, len(visible) - 1))\n"
-            "            )\n",
-            "            self.navigatr.cursor = self.navigatr.cursor\n",
-        )],
-        "test_layers.py",
+        'a cursor that leaves the list fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            max(0, min(self.navigatr.cursor, len(visible) - 1)) if visible else 0\n', '            self.navigatr.cursor\n'),
+        ],
+        'test_layers.py',
         "the cursor's clamp",
     )
 
@@ -1542,64 +1501,26 @@ def check_navigatr_key_guard_is_real():
 
 
 def check_navigatr_row_guard_is_real():
-    """Put the tree markers back in a column of their own.
-
-    The markers were a narrow column on the left and the content was a
-    flat wall of labels on the right: a tree that converged instead of
-    opening outward. The marker and the content it marks have to move
-    together.
-    """
+    """Draw every row at the same indentation: the tree is a flat list again."""
     check_revert(
-        "a navigatr row with the markers in a column of their own fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "            self._tree_cell(row),\n",
-            "            self._tree_cell(row).ljust(8),\n",
-        )],
-        "test_layers.py",
-        "the navigatr's composed row",
+        'a tree whose names do not march with the depth fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            "  " * self._display_depth(row),\n', '            "",\n'),
+        ],
+        'test_layers.py',
+        'the indentation of the tree',
     )
 
 
 def check_navigatr_status_guard_is_real():
-    """Send the status away from its label.
-
-    The status belongs to its row, so it belongs next to the name: out at
-    the right edge of the frame it is forty columns away from the thing it
-    describes.
-    """
+    """Stop padding the state word, so the states of a list are ragged."""
     check_revert(
-        "a status that is not next to its label fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            '            if glyph:\n'
-            '                status = "  %s" % glyph\n'
-            "                status_colour = self.visuals.status_colour(category)\n",
-            '            if glyph:\n'
-            '                status = "%s  %s" % (" " * 20, glyph)\n'
-            "                status_colour = self.visuals.status_colour(category)\n",
-        )],
-        "test_layers.py",
-        "the navigatr's status",
-    )
-
-
-def check_navigatr_kind_guard_is_real():
-    """Leave the kind of a row to the font's glyph alone.
-
-    With `icons = false` the glyphs are gone, and the kind of a row -- a
-    space, a tab, a pane, an agent -- has to stay readable: the tree's own
-    shape does not say it.
-    """
-    check_revert(
-        "a row with no kind without the icons fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        kind = self.visuals.group_icon(row.kind) or self.visuals.kind_label(row.kind)\n",
-            "        kind = self.visuals.group_icon(row.kind)\n",
-        )],
-        "test_layers.py",
-        "the navigatr's kind",
+        'a state word that is not padded into a column fails the layer tests',
+        [
+            ('src/managr/overlay.py', '(" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)', '(" %s" % category, 2, False, colour, True)'),
+        ],
+        'test_layers.py',
+        'the state column',
     )
 
 
@@ -1702,23 +1623,14 @@ def check_navigatr_every_render_guard_is_real():
 
 
 def check_navigatr_band_guard_is_real():
-    """Take the band off the row under the cursor.
-
-    The band is the accent, and it is the clearest statement of "this is
-    the one you are on" a terminal can make. A row without it is a row
-    the user cannot tell apart from the others.
-    """
+    """Take the band off the row under the cursor."""
     check_revert(
-        "a cursor row with no band fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        return self._band(\n"
-            "            table.truncate(line, width, close=not on_band), width, on_band\n"
-            "        )\n",
-            "        return table.truncate(line, width)\n",
-        )],
-        "test_layers.py",
-        "the band under the cursor row",
+        'a cursor row with no band fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return table.truncate(line, room)\n'),
+        ],
+        'test_layers.py',
+        'the band under the cursor row',
     )
 
 
@@ -1742,135 +1654,62 @@ def check_navigatr_last_child_guard_is_real():
 
 
 def check_navigatr_current_marker_guard_is_real():
-    """Leave the current row unmarked when the icons are off.
-
-    The marker says which row is the current one. It is information, not
-    decoration, so it has to survive `icons = false`.
-    """
+    """Draw the row the session is on like any other row."""
     check_revert(
-        "a current row that is not marked fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "            current = self._paint(\n"
-            '                self.visuals.marker("arrow") or DEFAULT_ARROW,\n'
-            "                self._row_colour(self.palette.accent, on_band),\n"
-            "                close,\n"
-            "            )\n"
-            "        # The status is a right-hand column: it is drawn at the end of the\n",
-            "            current = self._paint(\n"
-            '                self.visuals.marker("arrow"),\n'
-            "                self._row_colour(self.palette.accent, on_band),\n"
-            "                close,\n"
-            "            )\n"
-            "        # The status is a right-hand column: it is drawn at the end of the\n",
-        )],
-        "test_layers.py",
-        "the current row's marker",
+        'a current row that is not marked fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        if here:\n            return self._here_colour()\n', ''),
+        ],
+        'test_layers.py',
+        'the colour of the row the session is on',
     )
 
 
 def check_navigatr_band_background_guard_is_real():
-    """Close a colour inside the band row, and the band ends there.
-
-    The band is a *background*, and the reset that closes a colour closes
-    the background too. So the parts that are painted inside the row --
-    the kind glyph of the tree -- must not close their own colour there:
-    the band ended after the first two columns, and the rest of the row
-    was drawn in the panel's background colour on the terminal's own
-    background, so the row under the cursor was invisible.
-    """
+    """Close the fold marker's colour inside the band row, and the band ends there."""
     check_revert(
-        "a band that ends inside the cursor row fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        kind = self._paint(\n"
-            "            kind,\n"
-            "            self._row_colour(self.visuals.kind_colour(row.kind), on_band),\n"
-            "            close,\n"
-            "        )\n",
-            "        kind = self._paint(\n"
-            "            kind,\n"
-            "            self._row_colour(self.visuals.kind_colour(row.kind), on_band),\n"
-            "        )\n",
-        )],
-        "test_layers.py",
-        "the band under the cursor row",
+        'a band that ends inside the cursor row fails the layer tests',
+        [
+            ('src/managr/overlay.py', '                glyph, self._row_colour(self.palette.hint, on_band), close\n', '                glyph, self._row_colour(self.palette.hint, on_band)\n'),
+        ],
+        'test_layers.py',
+        'the band under the cursor row',
     )
 
 
 def check_agents_band_background_guard_is_real():
-    """Close the colour of the current agent's marker, and the band ends.
-
-    The agents list is flat and has no kind glyph, so the marker of the
-    focused agent is the one part that is painted inside the row. It
-    closed its own colour, the band ended after it, and the agent under
-    the cursor was drawn off the band and could not be read.
-    """
+    """Close the colours of the state painted in front of an agent's name, and the band ends there."""
     check_revert(
-        "a band that ends inside the cursor row of the agents list fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "            current = self._paint(\n"
-            '                self.visuals.marker("arrow") or DEFAULT_ARROW,\n'
-            "                self._row_colour(self.palette.accent, on_band),\n"
-            "                close,\n"
-            "            )\n"
-            "        category = navigatr_mod.status_category(row.status)\n",
-            "            current = self._paint(\n"
-            '                self.visuals.marker("arrow") or DEFAULT_ARROW,\n'
-            "                self._row_colour(self.palette.accent, on_band),\n"
-            "            )\n"
-            "        category = navigatr_mod.status_category(row.status)\n",
-        )],
-        "test_layers.py",
-        "the band under the cursor row of the agents list",
+        'a band that ends inside the cursor row of the agents list fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            self._paint(part[0], part[3], close) for part in kept if part[2]\n', '            self._paint(part[0], part[3]) for part in kept if part[2]\n'),
+        ],
+        'test_layers.py',
+        'the band under the cursor row of the agents list',
     )
 
 
 def check_navigatr_cut_band_guard_is_real():
-    """Close the colour run when a row is cut, and the band ends there.
-
-    A row that does not fit is cut, and the cut closes the colour run of
-    the text -- which closes the band with it. The band is closed once, at
-    the end of the row, so the cut must not close it.
-    """
+    """Close the colour run when a row is cut, and the band ends there."""
     check_revert(
-        "a band that ends at the cut of a row fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        return self._band(\n"
-            "            table.truncate(line, width, close=not on_band), width, on_band\n"
-            "        )\n",
-            "        return self._band(table.truncate(line, width), width, on_band)\n",
-        )],
-        "test_layers.py",
-        "the band under the cursor row",
+        'a band that ends at the cut of a row fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return self._band(table.truncate(line, room), width, on_band)\n'),
+        ],
+        'test_layers.py',
+        'the band under the cursor row',
     )
 
 
 def check_session_data_colour_guard_is_real():
-    """Let the session's own data colour the overlay.
-
-    A pane's title is set by whatever program runs in the pane, and
-    Herdr reports it as it is. The label is stripped of its escape
-    sequences, and so are the description of a row, the path in the
-    detail region and the directory: an escape sequence in any of them
-    can move the cursor, clear the screen, or close the colour run of
-    the band under the row.
-    """
+    """Let the agent's name in a pane row colour the overlay."""
     check_revert(
         "a colour in the session's own data fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            '        desc = "  %s" % self._plain_text(row.desc) if row.desc else ""\n'
-            "\n"
-            "        # The status and the description are *dependent* elements:",
-            '        desc = "  %s" % row.desc if row.desc else ""\n'
-            "\n"
-            "        # The status and the description are *dependent* elements:",
-        )],
-        "test_layers.py",
-        "a colour in the description",
+        [
+            ('src/managr/overlay.py', '                        "  %s" % self._plain_text(row.desc),\n', '                        "  %s" % row.desc,\n'),
+        ],
+        'test_layers.py',
+        'a colour in the description',
     )
 
 
@@ -1992,21 +1831,14 @@ def check_agents_data_colour_guard_is_real():
 
 
 def check_tab_heading_guard_is_real():
-    """Make the tab rows destinations again.
-
-    A tab is a heading, not a place: it always has at least one pane,
-    and focusing a tab lands on a pane anyway. So the cursor skips it,
-    and a pane to a pane is one key instead of two.
-    """
+    """Draw the tab that is its space's only child."""
     check_revert(
-        "a cursor that stops on a tab row fails the layer tests",
-        [(
-            "src/managr/navigatr.py",
-            "            selectable=not heading,\n",
-            "",
-        )],
-        "test_layers.py",
-        "the cursor never stops on a tab",
+        'a lone tab that is drawn fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            if hide_lone and self._hides_tab(row):\n                continue\n', ''),
+        ],
+        'test_layers.py',
+        'the hidden lone tab',
     )
 
 
@@ -2184,35 +2016,14 @@ def check_navigatr_warning_once_guard_is_real():
 
 
 def check_navigatr_status_drop_guard_is_real():
-    """Keep the status on a row that has no room for it.
-
-    The status is a dependent element: it is dropped before the label is
-    cut, so the row ends cleanly instead of in a bare ellipsis.
-    """
+    """Give up the state before cutting a long title."""
     check_revert(
-        "a status that is cut off instead of dropped fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "        if status:\n"
-            "            # The status is drawn at the right-hand end of the row, so the\n"
-            "            # glyphs of a whole list line up: that is what makes them a\n"
-            "            # column the eye can scan instead of a colour it has to find\n"
-            "            # in every line.\n"
-            "            parts.append(\n"
-            "                (status, 1, False, self._row_colour(status_colour, on_band), True)\n"
-            "            )\n",
-            "        if status:\n"
-            "            pass\n",
-        ), (
-            "src/managr/overlay.py",
-            "            self._draw_parts(kept, used, width, close),\n"
-            "        )\n",
-            "            self._draw_parts(kept, used, width, close),\n"
-            "            self._paint(status, status_colour),\n"
-            "        )\n",
-        )],
-        "test_layers.py",
-        "the dropping of the status",
+        'a state dropped for the tail of a title fails the layer tests',
+        [
+            ('src/managr/overlay.py', 'self._fit_row(prefix, label, parts, room, floor=TREE_LABEL_FLOOR)', 'self._fit_row(prefix, label, parts, room)'),
+        ],
+        'test_layers.py',
+        'the label floor',
     )
 
 
@@ -2332,31 +2143,14 @@ def check_navigatr_agent_description_guard_is_real():
 
 
 def check_navigatr_counts_guard_is_real():
-    """Take the counts from the server instead of from the lists.
-
-    Herdr reports a `tab_count` and a `pane_count` for a space, but they
-    are a snapshot of a session that can change between two of the four
-    list calls. The rows drawn and the counts have to agree, so the
-    counts are computed from the lists -- and a stale count is a count
-    the user cannot trust.
-    """
+    """Take the counts from the server instead of from the lists."""
     check_revert(
         "counts that come from the server's own fields fail the layer tests",
-        [(
-            "src/managr/navigatr.py",
-            "            desc=_counts(\n"
-            '                (len(space_tabs), "tab"),\n'
-            '                (space_panes, "pane"),\n'
-            '                (space_agents, "agent"),\n'
-            "            ),\n",
-            "            desc=_counts(\n"
-            '                (int(space.get("tab_count") or 0), "tab"),\n'
-            '                (int(space.get("pane_count") or 0), "pane"),\n'
-            '                (space_agents, "agent"),\n'
-            "            ),\n",
-        )],
-        "test_layers.py",
-        "the counts computed from the lists",
+        [
+            ('src/managr/navigatr.py', '                (len(space_tabs), "tab"),\n                (space_panes, "pane"),\n', '                (int(space.get("tab_count") or 0), "tab"),\n                (int(space.get("pane_count") or 0), "pane"),\n'),
+        ],
+        'test_layers.py',
+        'the counts computed from the lists',
     )
 
 
@@ -2430,13 +2224,11 @@ def check_agents_flat_drawing_guard_is_real():
         "an agents row with a kind glyph and a branch marker fails the layer tests",
         [(
             "src/managr/overlay.py",
-            '        prefix = "%s%s %s %s" % (ROW_INDENT, cursor, current, number_slot)\n',
-            '        prefix = "%s%s %s %s %s " % (\n'
+            '        prefix = "%s%s" % (ROW_INDENT, number_slot)\n',
+            '        prefix = "%s%s%s %s " % (\n'
             "            ROW_INDENT,\n"
-            "            cursor,\n"
-            "            current,\n"
             "            number_slot,\n"
-            "            self._tree_cell(row),\n"
+            "            DEFAULT_COLLAPSED,\n"
             "            self.visuals.group_icon(row.kind),\n"
             "        )\n",
         )],
@@ -2466,61 +2258,26 @@ def check_navigatr_pane_once_guard_is_real():
 
 
 def check_navigatr_status_separator_guard_is_real():
-    """Draw the separator with no glyph behind it.
-
-    The separator between the name and the status only exists when there
-    is a glyph: a status with no glyph of its own would leave two spaces
-    at the end of the row, and they would be counted in the width budget.
-    """
+    """Drop the state word, so a status with no glyph says nothing."""
     check_revert(
-        "a status with no glyph and a separator fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "            if glyph:\n"
-            '                status = "  %s" % glyph\n'
-            "                status_colour = self.visuals.status_colour(category)\n",
-            '            status = "  %s" % glyph\n'
-            "            status_colour = self.visuals.status_colour(category)\n",
-        )],
-        "test_layers.py",
-        "the separator of a status with no glyph",
+        'a status with no glyph and no word fails the layer tests',
+        [
+            ('src/managr/overlay.py', '                parts.append(\n                    (" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)\n                )\n', ''),
+        ],
+        'test_layers.py',
+        'the state word',
     )
 
 
 def check_navigatr_description_column_guard_is_real():
-    """Put the description back after the name, where it was ragged.
-
-    The counts followed the name, so their ends differed from row to row.
-    Right-aligned against the status column they end in one column.
-    """
+    """Put the agent's name back after the pane's title, where it is ragged."""
     check_revert(
-        "a description drawn after its name instead of in the column fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            "                (desc, 0, False, self._row_colour(self.palette.hint, on_band), True)\n",
-            "                (desc, 0, False, self._row_colour(self.palette.hint, on_band), False)\n",
-        )],
-        "test_layers.py",
-        "the description of the places tree after its name",
-    )
-
-
-def check_navigatr_status_blank_guard_is_real():
-    """Let a row with no status drop its share of the status column.
-
-    The column is kept on every row of the tree. A row without a status is
-    blanks there, and without them its description ends a column or three
-    to the right of the others.
-    """
-    check_revert(
-        "a row with no status that gives up the status column fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            '            status += " " * (slot - table.visible_width(status))\n',
-            '            status += ""\n',
-        )],
-        "test_layers.py",
-        "the blanks that keep a status-less row in the column",
+        'an agent drawn after its name instead of in the column fails the layer tests',
+        [
+            ('src/managr/overlay.py', '                        self._row_colour(self.palette.hint, on_band),\n                        True,\n', '                        self._row_colour(self.palette.hint, on_band),\n                        False,\n'),
+        ],
+        'test_layers.py',
+        'the agent column of the places tree',
     )
 
 
@@ -2581,44 +2338,15 @@ def check_status_colour_guard_is_real():
     )
 
 
-def check_kind_colour_guard_is_real():
-    """Draw every kind marker in the same colour.
-
-    The deeper the row, the brighter the marker: the leaves are the
-    things you can jump to, so they stand out and the structure recedes.
-    """
-    check_revert(
-        "a kind marker that is not coloured by depth fails the visuals tests",
-        [(
-            "src/managr/visuals.py",
-            '            "pane": self.palette.accent,\n',
-            "",
-        )],
-        "test_visuals.py",
-        "the colour of a kind marker",
-    )
-
-
 def check_navigatr_description_guard_is_real():
-    """Leave the counts out of the rows.
-
-    A row that says nothing about what is inside it is a row the user
-    cannot read: the counts are what turn a list of names into a map of
-    the session.
-    """
+    """Leave the counts of a space out of the detail region."""
     check_revert(
-        "rows that say nothing about what they hold fail the layer tests",
-        [(
-            "src/managr/navigatr.py",
-            "            desc=_counts(\n"
-            "                (len(space_tabs), \"tab\"),\n"
-            "                (space_panes, \"pane\"),\n"
-            "                (space_agents, \"agent\"),\n"
-            "            ),\n",
-            "            desc=\"\",\n",
-        )],
-        "test_layers.py",
-        "the counts in the rows",
+        'a space whose counts are nowhere fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB) and row.desc:\n', '        elif False:\n'),
+        ],
+        'test_layers.py',
+        'the counts in the detail region',
     )
 
 
@@ -3350,6 +3078,331 @@ def check_typed_number_guard_is_real():
     )
 
 
+def check_fold_toggle_key_guard_is_real():
+    """Unbind space from the fold."""
+    check_revert(
+        'a space key that does not fold fails the layer tests',
+        [
+            ('src/managr/overlay.py', 'FOLD_KEYS = {" ": "toggle", "x": "all", "h": "left", "l": "right"}', 'FOLD_KEYS = {"x": "all", "h": "left", "l": "right"}'),
+        ],
+        'test_layers.py',
+        'space folds the row',
+    )
+
+
+def check_fold_all_opens_tabs_guard_is_real():
+    """Open every space with x but leave the tabs folded."""
+    check_revert(
+        'an x that leaves the tabs folded fails the layer tests',
+        [
+            ('src/managr/overlay.py', '                    for r in self.navigatr.rows\n                    if r.kind == navigatr_mod.TAB\n', '                    for r in self.navigatr.rows\n                    if False\n'),
+        ],
+        'test_layers.py',
+        'x opens the tabs too',
+    )
+
+
+def check_fold_left_parent_guard_is_real():
+    """Make left on a folded row fold that row again, not its parent."""
+    check_revert(
+        'a left that does not fold the parent fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        if key is None or (action == "left" and folded):\n', '        if key is None:\n'),
+        ],
+        'test_layers.py',
+        'left folds the parent',
+    )
+
+
+def check_stops_panes_guard_is_real():
+    """Let the cursor stop on every row."""
+    check_revert(
+        'a cursor that stops on the open headings fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        key = self._fold_key_of(row)\n        return key is None or key in self._folded\n', '        return True\n'),
+        ],
+        'test_layers.py',
+        'the cursor stops on panes and folded rows',
+    )
+
+
+def check_move_skips_guard_is_real():
+    """Let j and k land on any row."""
+    check_revert(
+        'a j that lands on a heading fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            while 0 <= index < len(items) and not self._is_stop(items[index]):\n', '            while False:\n'),
+        ],
+        'test_layers.py',
+        'j and k pass over the headings',
+    )
+
+
+def check_snap_cursor_guard_is_real():
+    """Leave the cursor on a heading after a number or a fold."""
+    check_revert(
+        'a cursor left on a heading fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        self._snap_cursor(visible)\n', ''),
+        ],
+        'test_layers.py',
+        'the cursor goes on to a stop',
+    )
+
+
+def check_single_tab_hidden_guard_is_real():
+    """Draw a single-pane tab."""
+    check_revert(
+        'a single-pane tab that is drawn fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            row.kind == navigatr_mod.TAB\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.TAB\n            and row.lone\n'),
+        ],
+        'test_layers.py',
+        "a single-pane tab is its pane's row",
+    )
+
+
+def check_single_pane_depth_guard_is_real():
+    """Leave the pane of a single tab at its own depth."""
+    check_revert(
+        "a single tab's pane that does not move up fails the layer tests",
+        [
+            ('src/managr/overlay.py', '            row.kind == navigatr_mod.PANE\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.PANE\n            and row.lone\n'),
+        ],
+        'test_layers.py',
+        "a single tab's pane moves up",
+    )
+
+
+def check_single_label_guard_is_real():
+    """Name a single tab's pane without its tab."""
+    check_revert(
+        "a merged row without the tab's name fails the layer tests",
+        [
+            ('src/managr/overlay.py', '            return "%s · %s" % (self._plain_text(row.tab_label), label)\n', '            return label\n'),
+        ],
+        'test_layers.py',
+        'the merged row names the tab',
+    )
+
+
+def check_lone_not_single_guard_is_real():
+    """Mark a lone tab's pane as single too."""
+    check_revert(
+        'a lone tab named on its pane fails the layer tests',
+        [
+            ('src/managr/navigatr.py', '            if not lone and len(tab_panes) == 1:\n', '            if len(tab_panes) == 1:\n'),
+        ],
+        'test_layers.py',
+        'a lone tab is not named',
+    )
+
+
+def check_rearrange_cursor_guard_is_real():
+    """Keep the cursor's index when the rearranging starts."""
+    check_revert(
+        'a cursor that moves to another row on r fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        self._carried = None\n        self._put_cursor_on(row)\n        self.message = "enter picks', '        self._carried = None\n        self.message = "enter picks'),
+        ],
+        'test_layers.py',
+        'the cursor stays on its row on r',
+    )
+
+
+def check_left_top_quiet_guard_is_real():
+    """Report an error for left on a top-level folded space."""
+    check_revert(
+        'a left at the top that complains fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            if parent < 0 and action == "left":\n                return\n', ''),
+        ],
+        'test_layers.py',
+        'left at the top is quiet',
+    )
+
+
+def check_parent_display_depth_guard_is_real():
+    """Find a row's parent by its data depth."""
+    check_revert(
+        'a parent found past a hidden tab fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        depth = self._display_depth(rows[index])\n', '        depth = rows[index].depth\n'),
+            ('src/managr/overlay.py', '            if self._display_depth(rows[candidate]) < depth:\n', '            if rows[candidate].depth < depth:\n'),
+        ],
+        'test_layers.py',
+        'the parent of a merged row is its space',
+    )
+
+
+def check_live_fold_first_guard_is_real():
+    """Count the live jump without folding the spaces."""
+    check_revert(
+        'a live check that does not fold first fails the live check tests',
+        [
+            ('scripts/live_check.py', 'OPEN_KEYS = [b"j", b"x"]', 'OPEN_KEYS = [b"j"]'),
+        ],
+        'test_live_check.py',
+        'the live check folds the spaces',
+    )
+
+
+def check_idle_close_guard_is_real():
+    """Never check the session while the overlay sits idle."""
+    check_revert(
+        'an overlay that does not look while idle fails the pty tests',
+        [
+            ('src/managr/overlay.py', '                    self._check_while_idle()\n', '                    pass\n'),
+        ],
+        'test_overlay_pty.py',
+        'the overlay closes when the workspace moves while idle',
+    )
+
+
+def check_idle_close_compare_guard_is_real():
+    """Read the session while idle and do not close on a move."""
+    check_revert(
+        'an idle read that does not close fails the pty tests',
+        [
+            ('src/managr/overlay.py', '        if self._left_the_context():\n            self.running = False\n\n    def _left_the_context', '        self._left_the_context()\n\n    def _left_the_context'),
+        ],
+        'test_overlay_pty.py',
+        'an idle move closes the overlay',
+    )
+
+
+def check_open_on_here_guard_is_real():
+    """Open the navigatr on the first row."""
+    check_revert(
+        'a navigatr that does not open on the current pane fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            if here >= 0:\n                self.navigatr.cursor = here\n', '            pass\n'),
+        ],
+        'test_layers.py',
+        'the cursor starts where the session is',
+    )
+
+
+def check_childless_marker_guard_is_real():
+    """Give a row with nothing under it a fold marker."""
+    check_revert(
+        'a fold marker on an empty row fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        if id(row) in self._childless:\n            return None\n', ''),
+        ],
+        'test_layers.py',
+        'no marker on a leaf',
+    )
+
+
+def check_here_deepest_guard_is_real():
+    """Mark the first current row instead of the deepest."""
+    check_revert(
+        'a here mark on the space instead of the pane fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            if row.current:\n                here = index\n', '            if row.current and here < 0:\n                here = index\n'),
+        ],
+        'test_layers.py',
+        'the deepest current row',
+    )
+
+
+def check_tally_order_guard_is_real():
+    """Count the states in the alphabet's order."""
+    check_revert(
+        'a tally that is not in the attention order fails the layer tests',
+        [
+            ('src/managr/navigatr.py', '        for category in ATTENTION_ORDER\n        if counts.get(category)\n', '        for category in sorted(counts)\n        if counts.get(category)\n'),
+        ],
+        'test_layers.py',
+        "the tally's order",
+    )
+
+
+def check_lone_pane_depth_guard_is_real():
+    """Leave the panes of a hidden tab at their own depth."""
+    check_revert(
+        'a pane of a hidden tab that does not move up fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            return max(0, row.depth - 1)\n', '            return row.depth\n'),
+        ],
+        'test_layers.py',
+        'the panes of a lone tab move up',
+    )
+
+
+def check_lone_tab_rearranging_guard_is_real():
+    """Hide the lone tab while rearranging too."""
+    check_revert(
+        'a lone tab hidden while rearranging fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        return not self._rearranging\n', '        return True\n'),
+        ],
+        'test_layers.py',
+        'the lone tab is a drop target',
+    )
+
+
+def check_lone_empty_tab_guard_is_real():
+    """Hide a lone tab that has no pane."""
+    check_revert(
+        'a lone tab with no pane that is hidden fails the layer tests',
+        [
+            ('src/managr/navigatr.py', '            lone=lone and bool(tab_panes),\n', '            lone=lone,\n'),
+        ],
+        'test_layers.py',
+        'nothing is dropped',
+    )
+
+
+def check_open_tab_tally_guard_is_real():
+    """Draw the tally on every tab."""
+    check_revert(
+        'an open tab with a tally fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        elif row.kind == navigatr_mod.WORKSPACE or key in self._folded:\n', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB):\n'),
+        ],
+        'test_layers.py',
+        'the tally of a folded tab',
+    )
+
+
+def check_no_subtitle_guard_is_real():
+    """Put the subtitle back on the places tree."""
+    check_revert(
+        'a places tree with a subtitle fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            return AGENTS_HINT if self._is_agents() else ""\n', '            return AGENTS_HINT if self._is_agents() else "the spaces, tabs and panes"\n'),
+        ],
+        'test_layers.py',
+        'no subtitle',
+    )
+
+
+def check_opens_expanded_guard_is_real():
+    """Open the navigatr with the spaces folded."""
+    check_revert(
+        'a navigatr that opens folded fails the layer tests',
+        [
+            ('src/managr/overlay.py', '        return self._folds.get(key, False)\n', '        return self._folds.get(key, row.kind == navigatr_mod.WORKSPACE)\n'),
+        ],
+        'test_layers.py',
+        'the tree opens expanded',
+    )
+
+
+def check_agents_here_guard_is_real():
+    """Draw the focused agent like any other agent."""
+    check_revert(
+        'a focused agent that is not marked fails the layer tests',
+        [
+            ('src/managr/overlay.py', 'self._here_colour() if row.current else ""', '""'),
+        ],
+        'test_layers.py',
+        "the focused agent's colour",
+    )
+
+
 def main():
     print("independent verification of the fixes, by breaking the code")
     check_multikey()
@@ -3374,7 +3427,6 @@ def main():
     check_live_count_guard_is_real()
     check_live_restore_guard_is_real()
     check_live_outside_guard_is_real()
-    check_live_open_cursor_guard_is_real()
     check_live_count_from_cursor_guard_is_real()
     check_live_jump_skip_guard_is_real()
     check_anti_wrap_guard_is_real()
@@ -3423,7 +3475,6 @@ def main():
     check_navigatr_key_guard_is_real()
     check_navigatr_row_guard_is_real()
     check_navigatr_status_guard_is_real()
-    check_navigatr_kind_guard_is_real()
     check_navigatr_listed_guard_is_real()
     check_navigatr_shadowing_guard_is_real()
     check_navigatr_filter_guard_is_real()
@@ -3462,11 +3513,9 @@ def main():
     check_navigatr_pane_once_guard_is_real()
     check_navigatr_status_separator_guard_is_real()
     check_navigatr_description_column_guard_is_real()
-    check_navigatr_status_blank_guard_is_real()
     check_overlay_context_refresh_guard_is_real()
     check_overlay_leaves_context_guard_is_real()
     check_status_colour_guard_is_real()
-    check_kind_colour_guard_is_real()
     check_navigatr_description_guard_is_real()
     check_agents_sort_guard_is_real()
     check_agents_flat_guard_is_real()
@@ -3538,6 +3587,33 @@ def main():
     check_root_context_drop_guard_is_real()
     check_root_context_baseline_guard_is_real()
     check_root_context_unknown_place_guard_is_real()
+    check_fold_toggle_key_guard_is_real()
+    check_fold_all_opens_tabs_guard_is_real()
+    check_fold_left_parent_guard_is_real()
+    check_open_on_here_guard_is_real()
+    check_idle_close_guard_is_real()
+    check_idle_close_compare_guard_is_real()
+    check_stops_panes_guard_is_real()
+    check_move_skips_guard_is_real()
+    check_snap_cursor_guard_is_real()
+    check_single_tab_hidden_guard_is_real()
+    check_single_pane_depth_guard_is_real()
+    check_single_label_guard_is_real()
+    check_lone_not_single_guard_is_real()
+    check_rearrange_cursor_guard_is_real()
+    check_left_top_quiet_guard_is_real()
+    check_parent_display_depth_guard_is_real()
+    check_live_fold_first_guard_is_real()
+    check_childless_marker_guard_is_real()
+    check_here_deepest_guard_is_real()
+    check_tally_order_guard_is_real()
+    check_lone_pane_depth_guard_is_real()
+    check_lone_tab_rearranging_guard_is_real()
+    check_lone_empty_tab_guard_is_real()
+    check_open_tab_tally_guard_is_real()
+    check_no_subtitle_guard_is_real()
+    check_opens_expanded_guard_is_real()
+    check_agents_here_guard_is_real()
 
     # The summary is after the last guard, so it counts them all, and the
     # exit status is the one `make verify-claims` reports.
@@ -3845,16 +3921,14 @@ def check_renamed_binding_guard_is_real():
 
 
 def check_fold_guard_is_real():
-    """Never fold a space."""
+    """Never fold a space or a tab."""
     check_revert(
-        "a space that is never folded fails the navigatr tests",
-        [(
-            "src/managr/overlay.py",
-            "        folded = self._folded_spaces(rows)\n",
-            "        folded = set()\n",
-        )],
-        "test_layers.py",
-        "the folds",
+        'a space that is never folded fails the navigatr tests',
+        [
+            ('src/managr/overlay.py', '            if folding and self._is_folded(row):\n', '            if False:\n'),
+        ],
+        'test_layers.py',
+        'the folds',
     )
 
 
@@ -3914,35 +3988,14 @@ def check_move_tab_guard_is_real():
 
 
 def check_navigatr_footer_guard_is_real():
-    """Take the fold keys and the rearranging out of the footer.
-
-    The footer is the only place the user can read what the keys do, and
-    the fold keys and the rearranging are the ones nobody can guess. So
-    they are in the footer at every width that draws the tree -- and the
-    agents list, which has neither of those things, does not offer them.
-    """
+    """Take the fold keys and the rearranging out of the footer."""
     check_revert(
-        "a footer without the fold keys fails the layer tests",
-        [(
-            "src/managr/overlay.py",
-            '        for text in (\n'
-            '            "esc back · 1-9 space · h/l fold · H/L all · r move · enter jump · ↑↓ j/k move",\n'
-            '            "esc back · 1-9 space · h/l fold · r move · enter jump · ↑↓ j/k move",\n'
-            '            "esc back · h/l fold · H/L all · r move · enter jump · ↑↓ j/k move",\n'
-            '            "esc back · h/l fold · r move · enter jump · ↑↓ j/k move",\n'
-            '            "esc back · h/l fold · r move · enter jump",\n'
-            '            "esc back · h/l fold · enter jump · ↑↓ j/k move",\n'
-            '            "esc back · enter jump · ↑↓ j/k move · /filter",\n'
-            '            "esc back · enter jump · ↑↓ j/k move",\n'
-            '            "esc back",\n'
-            "        ):\n",
-            '        for text in (\n'
-            '            "esc back · 1-9 %s · enter jump · ↑↓ j/k move · /filter" % noun,\n'
-            '            "esc back · enter jump · ↑↓ j/k move · /filter",\n'
-            "        ):\n",
-        )],
-        "test_layers.py",
-        "the footer",
+        'a footer without the fold keys fails the layer tests',
+        [
+            ('src/managr/overlay.py', '            "esc back · 1-9 space · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump",\n            "esc back · space fold · x all · r move · ←→ walk",\n            "esc back · space fold · x all · r move",\n            "esc back · space fold · x all",\n', '            "esc back · enter jump · ↑↓ j/k move",\n'),
+        ],
+        'test_layers.py',
+        'the footer',
     )
 
 

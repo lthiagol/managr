@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="696" height="356" viewBox="0 0 696 356">
+<rect width="100%" height="100%" rx="8" fill="#1a1b26"/>
+<g font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="30.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">╭</text>
+<text x="24.4" y="30.0" fill="#565f89" textLength="646.8" lengthAdjust="spacingAndGlyphs">─────────────────────────────────────────────────────────────────────────────</text>
+<text x="671.2" y="30.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">╮</text>
+<text x="16.0" y="48.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="48.0" fill="#c0caf5" textLength="25.2" lengthAdjust="spacingAndGlyphs" font-weight="bold">api</text>
+<text x="66.4" y="48.0" fill="#565f89" textLength="25.2" lengthAdjust="spacingAndGlyphs"> › </text>
+<text x="91.6" y="48.0" fill="#c0caf5" textLength="50.4" lengthAdjust="spacingAndGlyphs" font-weight="bold">server</text>
+<text x="142.0" y="48.0" fill="#565f89" textLength="25.2" lengthAdjust="spacingAndGlyphs"> › </text>
+<text x="167.2" y="48.0" fill="#c0caf5" textLength="33.6" lengthAdjust="spacingAndGlyphs" font-weight="bold">nvim</text>
+<text x="284.8" y="48.0" fill="#f7768e" textLength="92.4" lengthAdjust="spacingAndGlyphs">◉ 2 blocked</text>
+<text x="394.0" y="48.0" fill="#e0af68" textLength="92.4" lengthAdjust="spacingAndGlyphs">◐ 1 working</text>
+<text x="503.2" y="48.0" fill="#9ece6a" textLength="67.2" lengthAdjust="spacingAndGlyphs">✓ 1 done</text>
+<text x="587.2" y="48.0" fill="#565f89" textLength="67.2" lengthAdjust="spacingAndGlyphs">● 1 idle</text>
+<text x="671.2" y="48.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="66.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="671.2" y="66.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="84.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="84.0" fill="#7aa2f7" textLength="50.4" lengthAdjust="spacingAndGlyphs" font-weight="bold">layers</text>
+<text x="671.2" y="84.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="102.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="102.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">n</text>
+<text x="49.6" y="102.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  navigation  </text>
+<text x="167.2" y="102.0" fill="#565f89" textLength="411.6" lengthAdjust="spacingAndGlyphs">move focus between panes, spaces, tabs and agents</text>
+<text x="671.2" y="102.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="120.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="120.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">p</text>
+<text x="49.6" y="120.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  panes       </text>
+<text x="167.2" y="120.0" fill="#565f89" textLength="310.8" lengthAdjust="spacingAndGlyphs">split, close, zoom, resize and rename</text>
+<text x="671.2" y="120.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="138.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="138.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">w</text>
+<text x="49.6" y="138.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  workspaces  </text>
+<text x="167.2" y="138.0" fill="#565f89" textLength="268.8" lengthAdjust="spacingAndGlyphs">create, rename, close and switch</text>
+<text x="671.2" y="138.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="156.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="156.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">t</text>
+<text x="49.6" y="156.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  tabs        </text>
+<text x="167.2" y="156.0" fill="#565f89" textLength="344.4" lengthAdjust="spacingAndGlyphs">create, rename, close, switch and reorder</text>
+<text x="671.2" y="156.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="174.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="174.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">s</text>
+<text x="49.6" y="174.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  session     </text>
+<text x="167.2" y="174.0" fill="#565f89" textLength="453.6" lengthAdjust="spacingAndGlyphs">config, notifications, and what Herdr keeps for itself</text>
+<text x="671.2" y="174.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="192.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="192.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">c</text>
+<text x="49.6" y="192.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  custom      </text>
+<text x="167.2" y="192.0" fill="#565f89" textLength="420.0" lengthAdjust="spacingAndGlyphs">your own commands, and the actions of every plugin</text>
+<text x="671.2" y="192.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="210.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="671.2" y="210.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="228.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="228.0" fill="#7aa2f7" textLength="42.0" lengthAdjust="spacingAndGlyphs" font-weight="bold">go to</text>
+<text x="671.2" y="228.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="246.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="246.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">j</text>
+<text x="49.6" y="246.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  places      </text>
+<text x="167.2" y="246.0" fill="#565f89" textLength="226.8" lengthAdjust="spacingAndGlyphs">4 spaces · 6 tabs · 7 panes</text>
+<text x="671.2" y="246.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="264.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="264.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">a</text>
+<text x="49.6" y="264.0" fill="#c0caf5" textLength="117.6" lengthAdjust="spacingAndGlyphs">  agents      </text>
+<text x="167.2" y="264.0" fill="#565f89" textLength="327.6" lengthAdjust="spacingAndGlyphs">2 blocked · 1 working · 1 done · 1 idle</text>
+<text x="671.2" y="264.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="282.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="671.2" y="282.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="300.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="300.0" fill="#7aa2f7" textLength="42.0" lengthAdjust="spacingAndGlyphs" font-weight="bold">tools</text>
+<text x="511.6" y="300.0" fill="#565f89" textLength="151.2" lengthAdjust="spacingAndGlyphs">shift = in a split</text>
+<text x="671.2" y="300.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="318.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="318.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">l</text>
+<text x="49.6" y="318.0" fill="#c0caf5" textLength="109.2" lengthAdjust="spacingAndGlyphs">  lazygit    </text>
+<text x="158.8" y="318.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">b</text>
+<text x="167.2" y="318.0" fill="#c0caf5" textLength="84.0" lengthAdjust="spacingAndGlyphs">  btop    </text>
+<text x="251.2" y="318.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">y</text>
+<text x="259.6" y="318.0" fill="#c0caf5" textLength="411.6" lengthAdjust="spacingAndGlyphs">  yazi                                           </text>
+<text x="671.2" y="318.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="336.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">╰</text>
+<text x="24.4" y="336.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">─</text>
+<text x="32.8" y="336.0" fill="#c0caf5" textLength="319.2" lengthAdjust="spacingAndGlyphs"> esc close · ? all bindings · /filter </text>
+<text x="352.0" y="336.0" fill="#565f89" textLength="319.2" lengthAdjust="spacingAndGlyphs">──────────────────────────────────────</text>
+<text x="671.2" y="336.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">╯</text>
+</g></svg>

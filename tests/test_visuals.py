@@ -443,35 +443,6 @@ class TestTheStatusColours(unittest.TestCase):
         )
 
 
-class TestTheKindColours(unittest.TestCase):
-    """The kind marker is coloured by how deep the row is.
-
-    The tree's shape already says how deep a row is, so the marker does
-    not have to: the deeper the row, the brighter the marker, so the
-    leaves -- the things you can jump to -- stand out and the structure
-    recedes.
-    """
-
-    def _visuals(self):
-        palette = visuals_mod.Palette(visuals_mod.parse_colour("#5fd7ff"))
-        return visuals_mod.Visuals(
-            visuals_mod.bundled_defaults(), visuals_mod.load_icons(), palette
-        )
-
-    def test_the_kind_is_coloured_by_depth(self):
-        visuals = self._visuals()
-        palette = visuals.palette
-        self.assertEqual(visuals.kind_colour("workspace"), palette.hint)
-        self.assertEqual(visuals.kind_colour("tab"), palette.chord)
-        self.assertEqual(visuals.kind_colour("pane"), palette.accent)
-
-    def test_a_kind_that_is_not_one_of_the_three_is_muted(self):
-        visuals = self._visuals()
-        self.assertEqual(
-            visuals.kind_colour("something else"), visuals.palette.hint
-        )
-
-
 class TestOverlayUsesTheVisuals(unittest.TestCase):
     """The overlay draws what the visuals say."""
 

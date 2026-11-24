@@ -145,7 +145,7 @@ Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
 Each suite is a standalone `tests/test_*.py` script and `make test` runs every
 one, so a new file is picked up.
 
-**`make verify-claims` is a background job.** It runs 190 guards; each
+**`make verify-claims` is a background job.** It runs 213 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
 
@@ -203,9 +203,10 @@ width (seventy percent of the terminal) minus the position badge: 49 columns
 at an eighty-column terminal, 63 at a hundred. The hints are a ladder, widest
 first, and the first rung that fits is shown: a hint cut in half says less than
 a complete one. The keys that cannot be guessed come first, because nobody
-finds them any other way: `h`/`l` fold a space, `H`/`L` fold them all, `r`
-rearranges. At 49 columns the footer reads `esc back · h/l fold · r move · enter
-jump`. The numbers and movement keys are already known. A footer that names a
+finds them any other way: `space` folds a row, `x` folds them all, `r`
+rearranges, `←→` walk the tree. At 49 columns the footer reads `esc back · space
+fold · x all · r move · ←→ walk`. The numbers, `enter` and the movement keys are
+already known. A footer that names a
 key that does nothing is worse than none: the agents list has no folds and no
 rearranging, so it does not offer them.
 

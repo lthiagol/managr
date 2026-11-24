@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="696" height="320" viewBox="0 0 696 320">
+<rect width="100%" height="100%" rx="8" fill="#1a1b26"/>
+<g font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="30.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">╭</text>
+<text x="24.4" y="30.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">─</text>
+<text x="41.2" y="30.0" fill="#7aa2f7" textLength="50.4" lengthAdjust="spacingAndGlyphs" font-weight="bold">places</text>
+<text x="100.0" y="30.0" fill="#565f89" textLength="159.6" lengthAdjust="spacingAndGlyphs">4 spaces · 7 panes </text>
+<text x="259.6" y="30.0" fill="#565f89" textLength="411.6" lengthAdjust="spacingAndGlyphs">─────────────────────────────────────────────────</text>
+<text x="671.2" y="30.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">╮</text>
+<text x="16.0" y="48.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="48.0" fill="#5c7ab9" textLength="16.8" lengthAdjust="spacingAndGlyphs">1 </text>
+<text x="58.0" y="48.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">▾</text>
+<text x="74.8" y="48.0" fill="#7aa2f7" textLength="25.2" lengthAdjust="spacingAndGlyphs" font-weight="bold">api</text>
+<text x="604.0" y="48.0" fill="#f7768e" textLength="33.6" lengthAdjust="spacingAndGlyphs">  ◉1</text>
+<text x="637.6" y="48.0" fill="#e0af68" textLength="25.2" lengthAdjust="spacingAndGlyphs"> ◐1</text>
+<text x="671.2" y="48.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="66.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="74.8" y="66.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">▾</text>
+<text x="91.6" y="66.0" fill="#565f89" textLength="50.4" lengthAdjust="spacingAndGlyphs">server</text>
+<text x="671.2" y="66.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="84.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="24.4" y="70.0" width="16.8" height="18" fill="#7aa2f7"/>
+<rect x="41.2" y="70.0" width="67.2" height="18" fill="#7aa2f7"/>
+<rect x="108.4" y="70.0" width="394.8" height="18" fill="#7aa2f7"/>
+<text x="108.4" y="84.0" fill="#1a1b26" textLength="394.8" lengthAdjust="spacingAndGlyphs">nvim                                           </text>
+<rect x="503.2" y="70.0" width="67.2" height="18" fill="#7aa2f7"/>
+<text x="503.2" y="84.0" fill="#1a1b26" textLength="67.2" lengthAdjust="spacingAndGlyphs">  claude</text>
+<rect x="570.4" y="70.0" width="25.2" height="18" fill="#7aa2f7"/>
+<text x="570.4" y="84.0" fill="#1a1b26" textLength="25.2" lengthAdjust="spacingAndGlyphs">  ◐</text>
+<rect x="595.6" y="70.0" width="75.6" height="18" fill="#7aa2f7"/>
+<text x="595.6" y="84.0" fill="#1a1b26" textLength="75.6" lengthAdjust="spacingAndGlyphs"> working </text>
+<text x="671.2" y="84.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="102.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="102.0" fill="#c0caf5" textLength="613.2" lengthAdjust="spacingAndGlyphs">      zsh                                                                </text>
+<text x="671.2" y="102.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="120.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="120.0" fill="#c0caf5" textLength="453.6" lengthAdjust="spacingAndGlyphs">    tests · pytest -x                                 </text>
+<text x="511.6" y="120.0" fill="#565f89" textLength="58.8" lengthAdjust="spacingAndGlyphs">  codex</text>
+<text x="570.4" y="120.0" fill="#f7768e" textLength="25.2" lengthAdjust="spacingAndGlyphs">  ◉</text>
+<text x="595.6" y="120.0" fill="#f7768e" textLength="67.2" lengthAdjust="spacingAndGlyphs"> blocked</text>
+<text x="671.2" y="120.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="138.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="138.0" fill="#5c7ab9" textLength="16.8" lengthAdjust="spacingAndGlyphs">2 </text>
+<text x="58.0" y="138.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">▾</text>
+<text x="74.8" y="138.0" fill="#7aa2f7" textLength="25.2" lengthAdjust="spacingAndGlyphs" font-weight="bold">web</text>
+<text x="629.2" y="138.0" fill="#9ece6a" textLength="33.6" lengthAdjust="spacingAndGlyphs">  ✓1</text>
+<text x="671.2" y="138.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="156.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="156.0" fill="#c0caf5" textLength="445.2" lengthAdjust="spacingAndGlyphs">    vite                                             </text>
+<text x="503.2" y="156.0" fill="#565f89" textLength="67.2" lengthAdjust="spacingAndGlyphs">  claude</text>
+<text x="570.4" y="156.0" fill="#9ece6a" textLength="25.2" lengthAdjust="spacingAndGlyphs">  ✓</text>
+<text x="595.6" y="156.0" fill="#9ece6a" textLength="67.2" lengthAdjust="spacingAndGlyphs"> done   </text>
+<text x="671.2" y="156.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="174.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="174.0" fill="#5c7ab9" textLength="16.8" lengthAdjust="spacingAndGlyphs">3 </text>
+<text x="58.0" y="174.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">▾</text>
+<text x="74.8" y="174.0" fill="#7aa2f7" textLength="42.0" lengthAdjust="spacingAndGlyphs" font-weight="bold">infra</text>
+<text x="604.0" y="174.0" fill="#f7768e" textLength="33.6" lengthAdjust="spacingAndGlyphs">  ◉1</text>
+<text x="637.6" y="174.0" fill="#565f89" textLength="25.2" lengthAdjust="spacingAndGlyphs"> ●1</text>
+<text x="671.2" y="174.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="192.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="192.0" fill="#c0caf5" textLength="428.4" lengthAdjust="spacingAndGlyphs">    deploy · terraform plan                        </text>
+<text x="486.4" y="192.0" fill="#565f89" textLength="84.0" lengthAdjust="spacingAndGlyphs">  opencode</text>
+<text x="570.4" y="192.0" fill="#f7768e" textLength="25.2" lengthAdjust="spacingAndGlyphs">  ◉</text>
+<text x="595.6" y="192.0" fill="#f7768e" textLength="67.2" lengthAdjust="spacingAndGlyphs"> blocked</text>
+<text x="671.2" y="192.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="210.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="210.0" fill="#c0caf5" textLength="478.8" lengthAdjust="spacingAndGlyphs">    logs · tail                                          </text>
+<text x="536.8" y="210.0" fill="#565f89" textLength="33.6" lengthAdjust="spacingAndGlyphs">  pi</text>
+<text x="570.4" y="210.0" fill="#565f89" textLength="25.2" lengthAdjust="spacingAndGlyphs">  ●</text>
+<text x="595.6" y="210.0" fill="#565f89" textLength="67.2" lengthAdjust="spacingAndGlyphs"> idle   </text>
+<text x="671.2" y="210.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="228.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="41.2" y="228.0" fill="#5c7ab9" textLength="16.8" lengthAdjust="spacingAndGlyphs">4 </text>
+<text x="58.0" y="228.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">▾</text>
+<text x="74.8" y="228.0" fill="#7aa2f7" textLength="42.0" lengthAdjust="spacingAndGlyphs" font-weight="bold">notes</text>
+<text x="671.2" y="228.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="246.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="58.0" y="246.0" fill="#c0caf5" textLength="613.2" lengthAdjust="spacingAndGlyphs">    zsh                                                                  </text>
+<text x="671.2" y="246.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="264.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="24.4" y="264.0" fill="#565f89" textLength="159.6" lengthAdjust="spacingAndGlyphs">api / server / nvim</text>
+<text x="671.2" y="264.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="282.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="24.4" y="282.0" fill="#5c7ab9" textLength="75.6" lengthAdjust="spacingAndGlyphs">~/src/api</text>
+<text x="671.2" y="282.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="16.0" y="300.0" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacingAndGlyphs">╰</text>
+<text x="24.4" y="300.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">─</text>
+<text x="32.8" y="300.0" fill="#c0caf5" textLength="529.2" lengthAdjust="spacingAndGlyphs"> esc back · space fold · x all · ←→ walk · r move · enter jump </text>
+<text x="562.0" y="300.0" fill="#565f89" textLength="109.2" lengthAdjust="spacingAndGlyphs">─────────────</text>
+<text x="671.2" y="300.0" fill="#565f89" textLength="8.4" lengthAdjust="spacingAndGlyphs">╯</text>
+</g></svg>

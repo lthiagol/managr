@@ -47,31 +47,9 @@ session = ""
 other = ""
 custom = ""
 
-[kind]
-# The kind of a row in the navigatr, spelled out.
-#
-# It is the fallback for the glyph in the `[group]` section: `icons = false`
-# turns the font's glyphs off, and the kind of a row -- a space, a tab or a
-# pane -- has to stay readable. The tree's own shape does not say it: a tab
-# and a pane are drawn with the same markers.
-#
-# The agent is not a row of its own any more: it is folded into the pane
-# that hosts it, so the tree has three kinds. Its word is left here for
-# the vocabulary's sake.
-workspace = "space"
-tab = "tab"
-pane = "pane"
-agent = "agent"
-
 [marker]
-# The tree markers of the herdr-navigator plugin, so the two read as one
-# family.
+# The places tree's markers: an open space or tab, and a folded one.
 branch = "▾"
-tee = "├─"
-elbow = "└─"
-arrow = "→"
-# The marker of a space whose rows are hidden. The space is folded, so the
-# marker points the other way.
 collapsed = "▸"
 
 [status]

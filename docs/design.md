@@ -180,36 +180,52 @@ goes back to the root layer and the overlay stays open. There are two because
   one destination. The tree is three levels deep and there are three kinds
   of row, not four; the pane row carries the agent's name as its description
   and its status as its status.
-- **A tab is a heading, not a place.** A tab always has a pane and focusing
-  it lands on a pane anyway, so the cursor skips tab rows (a pane to a pane is
-  one key) and `enter` on one says so. The tab row is still drawn, with its
-  counts and status: it is the group label, and "this tab has a blocked
-  agent" is worth reading at a glance. The exception is a tab whose space is
-  gone: it is the only row naming that place, so it is shown.
+- **Only a place is a stop.** Every `enter` ends on a pane: a space or a tab
+  goes to one of its panes, which has a row of its own. So `j`/`k` stop on
+  the panes, and on a space or a tab only when it is folded (or empty): then
+  it is the only way in, and `enter` focuses it. An open space or tab is a
+  heading the cursor passes over; a number, a fold or the end of the
+  rearranging that leaves the cursor on one moves it on to the first pane
+  under it. While rearranging every row is a stop (a tab is picked up, a
+  space is put down on). The cursor opens on the current pane.
+- **The cursor is the band, and nothing else.** There is no `>` in front of
+  the row: the band is the stronger signal, and the column was two of a
+  narrow row's characters. The agents list is drawn the same way.
+- **A lone tab is not drawn.** A tab that is its space's only child says
+  nothing its space does not (it is usually named `1`), so its panes are
+  drawn one level up. It is drawn while rearranging, where a tab is a drop
+  target, and when it has no pane, because then it is the only row naming
+  that place.
+- **A tab with one pane is drawn as its pane.** Both rows went to the same
+  place. The pane takes the tab's depth and both names (`logs · tail`). Like
+  the lone tab, it is drawn while rearranging.
 - **Rows are composed, not measured into columns.** In a tree the
-  indentation *is* the alignment, so every row has a different width: the
-  branch marker, the kind, the marker of the current row and the name move
-  together, and the content's column varies with the depth (the invariant the
-  tests hold). The aligned table renderer stays for the layers, where the
-  columns should line up.
-- **The two navigatrs have two row shapes.** The tree keeps its markers and
-  kind glyph; the agents list has neither, because every row is an agent and
-  saying so on every row is noise. They share the cursor marker, the number,
-  the anti-wrap rule and the truncation helper.
-- **Dependent elements are dropped, not cut off.** A status cut off at the
-  frame's edge cannot be read. At the width the popup really has (53 columns on
-  an 80-column terminal) a 32-character title leaves no room, so the row is
-  measured first: the status goes first, then the description, and the label
-  is cut last. The number is not one of them (it has its own column).
+  indentation *is* the alignment: two columns a level, the fold marker of a
+  space or a tab in front of the name, two blanks in front of a pane's. The
+  aligned table renderer stays for the layers, where the columns should line
+  up.
+- **No branch connectors.** `├─`/`└─` were a third of a narrow row and said
+  what the indentation already says at three levels. There is no kind glyph
+  either: the depth, the fold marker and the colour of the name say what a
+  row is.
+- **The two navigatrs have two row shapes.** The agents list has no markers
+  and no indentation. They share the cursor marker, the number, the band, the
+  anti-wrap rule and the truncation helper.
+- **The state outlasts the tail of a title.** A row is measured first. A
+  long title is cut down to 16 columns (`TREE_LABEL_FLOOR`) before anything
+  on the right is given up, because the state is what the row is for. Past
+  that the state word goes first, then the agent, then the glyph. The number
+  is not one of them (it has its own column).
 
 ### How a row is drawn
 
 - **`overlay._fit_row`** decides what fits. A row is a list of *parts*, each
   with a priority (what is given up first), a place (before the label, after
   it, or at the right-hand end) and a colour.
-- **`overlay._navigatr_line`** composes a row of the places tree: the
-  description is a right-hand part, drawn against the status column
-  (`overlay._status_slot`, the width of `  <glyph>` for the whole tree).
+- **`overlay._navigatr_line`** composes a row of the places tree: "you are
+  here", the cursor, the number, the indentation, the fold marker and the
+  name, and on the right the tally of a space (or folded tab) or the agent
+  and state of a pane, right-aligned one column short of the frame.
 - **`overlay._agent_line`** composes a row of the agents list: the status
   word in a column, the location at the right.
 - **`table.visible_width`** is the only way to measure anything. A CJK title
@@ -217,11 +233,14 @@ goes back to the root layer and the overlay stays open. There are two because
 
 ### What a row says
 
-- **Every row says what is inside it.** A space says how many tabs, panes
-  and agents; a tab how many panes and agents; a pane which agent. The
-  counts are computed from the four lists the plugin already has, not from
-  Herdr's `tab_count` and `pane_count`: rows and counts must agree, and the
-  session can change between two round trips. A count of zero is still said.
+- **A row says what needs the user.** A space counts its agents by state,
+  the urgent first (`◉1 ◐2`), so a folded space still says whether something
+  in it is blocked. A folded tab does the same; an open one says nothing,
+  because its panes do. A pane names its agent and its state. The counts of
+  tabs, panes and agents are in the detail region, with the cursor on the
+  space or the tab. They are computed from the four lists the plugin already
+  has, not from Herdr's `tab_count` and `pane_count`: rows and counts must
+  agree, and the session can change between two round trips.
 - **The two navigatrs can disagree about the number of agents.** The tree
   folds in the agent a *pane* reports when `agent.list` lacks it (two round
   trips apart), so a space can say "1 agent" while the agents list shows
@@ -235,29 +254,20 @@ goes back to the root layer and the overlay stays open. There are two because
   with no space, shown at the top. A row that is not shown is a place the
   user cannot go. The children of a space are its tabs *and* its loose panes
   together, so exactly one is the last child.
-- **The kind survives `icons = false`.** The glyphs are the only thing that
-  says a row is a space, a tab or a pane (a tab and a pane have the same
-  markers), so the kind also has a word (`space`, `tab`, `pane`, in
-  `icons.toml`), and the word is drawn when the glyphs are off.
-- **The status is a glyph and a word, and the word goes first.** The glyph
-  alone needs the vocabulary; the word alone needs the eye to read seven
-  characters per row. A narrow row drops the word before the glyph (eight
-  columns against one), and the agent's name is the last thing to lose
-  anything.
-- **The status is a column.** In the tree it is at the right-hand end of the
-  row; in the agents list it is a column after the number. Every status in a
-  list is then in the same place and the colours form a band the eye scans.
-- **The tree's description is a column too.** It is right-aligned against the
-  status column, so the counts of a space or a tab and the agent of a pane end
-  in one screen column, whatever the length of the name. The column is kept on
-  every row once any row of the tree has a glyph: a row with no status, or one
-  with no glyph, is blanks there. It is the whole tree that sets its width, so
-  a filter does not move it. The gap after the name is never less than two
-  columns; a description that would leave less is dropped whole. A row too
-  narrow for its status gives the column up, and its description moves to the
-  row's right-hand edge: the status goes first, as in the rule above.
-- **The agents list has no description column.** Its description follows its
-  name, as it always did, and its layout is not the tree's.
+- **"You are here" is a colour, not a glyph.** The current space, tab and
+  pane are all current; the deepest one that is drawn (the pane when its
+  space is open, the space when it is folded) has its name in the accent,
+  bold and underlined. The underline is what sets a current space apart from
+  the other spaces, which are in the accent already. On the band every name
+  is in the band's text colour: there the band says it. The focused agent in
+  the agents list is drawn the same way.
+- **The state is a glyph and a word.** The glyph alone needs the vocabulary;
+  the word alone needs the eye to read seven characters per row. The word is
+  padded, so the glyphs and the words of a list are columns, and the agent's
+  name is right-aligned against them. A row whose status has no glyph keeps
+  its word.
+- **A row with nothing under it has no fold marker.** A marker would promise
+  rows that are not there.
 - **Session data is not the user's own file.** Terminal titles are socket
   data and can hold escape sequences. They are stripped from every channel
   they reach the terminal by (the label, the description, the path in the
@@ -270,8 +280,8 @@ goes back to the root layer and the overlay stays open. There are two because
   `navigatr.STATUS_CATEGORIES`, not an accident of how they are written).
   Within a level: the space's label, the tab's label, the agent's name, so
   the list does not shuffle between renders.
-- **It marks the focused agent**, the way the tree marks the current space,
-  tab and pane: the marker says which one you are on.
+- **It marks the focused agent**, the way the tree marks the row the session
+  is on: its name underlined in the accent.
 - **It has its own footer.** A flat list has no spaces to fold and nothing to
   rearrange, so it does not offer those keys.
 
@@ -284,7 +294,7 @@ goes back to the root layer and the overlay stays open. There are two because
 - **Only spaces are numbered** in the tree (a number on every row is noise).
   In the agents list every row is an agent, so every row is.
 - **The number has a column of its own**, two columns wide, in front of the
-  tree's markers and present whether or not the row has a number. The numbers
+  indentation and present whether or not the row has a number. The numbers
   line up and the names march with the depth. In the agents list the slot
   keeps the status column from shifting after the ninth agent. The number is
   never given up: it is the row's identity and the footer promises it.
@@ -300,8 +310,7 @@ goes back to the root layer and the overlay stays open. There are two because
 ### Cursor, filter and data
 
 - **The cursor is clamped every time the rows are asked for.** A filter can
-  shrink the list under it. It is also moved off a heading, to the row below
-  first (a heading is followed by the rows it groups).
+  shrink the list under it.
 - **The filter keeps the structure.** A space or tab row is shown when a row
   under it survived: a tree without its headings is a list, and the agents
   navigatr is the list. The cursor goes to what *matched*.
@@ -317,25 +326,32 @@ goes back to the root layer and the overlay stays open. There are two because
 
 ## Folds
 
-`h` folds the space under the cursor, `l` opens it, `H` and `L` fold and open
-every space. A folded space is one row with a `▸`.
+`space` folds or opens the space or tab under the cursor (on a pane, the one
+it is in). `x` folds every space; when they are all folded it opens every
+space and every tab. `←`/`h` folds what the row under the cursor is in (a
+pane's tab or space, a folded tab's space) and the cursor goes to it; `→`/`l`
+opens a folded row and the cursor goes to its first pane. A folded row has a
+`▸`, an open one a `▾`.
 
-- **The navigatr opens folded, except for the space the session is in.** A
-  wall of pane rows is a lot to read past when the user only wants to go
-  elsewhere, and the numbers already solve the jumping. It opens as a list of
-  spaces.
-- **The fold state lives on the overlay, keyed by workspace id**, not in the
+- **The navigatr opens with everything open**, with the cursor on the current
+  pane. Every space says what needs the user on its own row, so the whole
+  tree is worth seeing at once; `x` turns it into a list of spaces.
+- **`x` is one key, not two.** "Fold all" and "open all" are the same gesture
+  from the two ends; which one it does is decided by whether anything is
+  open, so pressing it twice always shows everything.
+- **The fold state lives on the overlay, keyed by kind and id**, not in the
   rows: rows are rebuilt on every open and a fold kept in one would be
   forgotten. It outlives the navigatr, not the overlay (a new session wants a
   new view).
 - **A fold is a lens, not a drop.** `build()` keeps "nothing is dropped"; the
-  space's own row stays, the numbers still reach it, its panes are one `l`
-  away. The fold belongs in the view, not in `build()`.
+  folded row stays, the numbers still reach it, its rows are one key away.
+  The fold, and the hiding of a lone tab, belong in the view
+  (`overlay._folded_rows`), not in `build()`.
 - **A filter suspends the folds**, because a place the filter cannot reach is
   a place the user cannot go. Folding while a filter is in force is refused,
   not swallowed. The folds come back when the filter is cleared.
 - **The cursor follows the fold.** It goes back to the row it was on, or to
-  the space when that row was folded away.
+  the nearest row above it that is still drawn: the space or tab that hid it.
 - **The footer is a ladder** (see the rule in [AGENTS.md](../AGENTS.md)); the
   fold keys and `r` come first because nobody finds them any other way.
 
@@ -344,8 +360,8 @@ every space. A folded space is one row with a `▸`.
 `r` starts it; `enter` picks the tab or pane under the cursor up and `enter`
 again puts it down on the row under the cursor; `esc` leaves.
 
-- **Tab rows are targets while rearranging**, and only then: a pane is
-  dropped into a tab, and a tab takes another tab's place.
+- **Tab rows are targets**: a pane is dropped into a tab, and a tab takes
+  another tab's place. A lone tab is drawn while rearranging for that reason.
 - **A tab stays in its space.** `tab.move` takes an `insert_index` and
   nothing else, counted inside the tab's own space (the `tab.moved` event
   carries "the updated ordered `tabs` list for that workspace"). There is no
@@ -489,14 +505,13 @@ The navigatrs are the one place with colour other than the accent hue.
 - **Colour says urgency.** The status is coloured by severity in the theme's
   own colours: blocked in the error colour, working in the theme's yellow (as
   Herdr's sidebar draws a busy agent), done in the ok colour, the quiet ones
-  muted. The rest of the row is quiet so the status stands out: counts and
+  muted. A space's tally is in the same colours. The rest of the row is quiet
+  so the status stands out: the agent's name, the fold markers and the
   location muted (the location a step brighter: a place is worth more than a
-  count), numbers in the dimmed accent, the current row's arrow in the accent.
+  count), numbers in the dimmed accent.
 - **The three tiers are told apart by colour.** Space in the accent (the
   section title), tab muted (the group heading), pane plain (the item the user
-  jumps to). Markers and indentation alone made a wall of labels. The kind
-  marker is brighter the deeper the row, so the leaves stand out and the
-  structure recedes.
+  jumps to). Markers and indentation alone made a wall of labels.
 - **The selected row is on a band.** The row under the cursor is drawn on a
   band of the accent, the full panel width, with its text in the panel's
   background colour (light text on a light band cannot be read). A background
@@ -504,8 +519,8 @@ The navigatrs are the one place with colour other than the accent hue.
 - **A band row is one run.** The reset that closes a colour closes the
   background too, so no part of a band row closes its colour: the band is
   closed once, at the end of the row. That includes the cut of a row that does
-  not fit, and the parts painted inside the row (the kind glyph, the current
-  row's marker).
+  not fit, and the parts painted inside the row (the fold marker, the state
+  in front of an agent's name).
 
 ## The binding and the trigger
 

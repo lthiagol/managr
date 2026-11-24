@@ -1,10 +1,10 @@
 """Tests for the live check's own arithmetic: no server, fake lists.
 
-The live check presses `j` to reach the focused space, and counts the
-presses itself. The count has to be the overlay's: the overlay opens the
-places tree with every space but the focused one folded, and the cursor
-starts where the open leaves it. A count of the unfolded tree overshoots
-onto a pane row, and `enter` then focuses that pane. The focus restore, the
+The live check opens the places tree, folds every space (`x`) and presses
+`j`/`k` to reach the focused space, and counts the presses itself. The
+count has to be the overlay's: an open space is a heading the cursor passes
+over, and the cursor starts where the keys before leave it. A wrong count
+lands on another row, and `enter` then focuses the wrong place. The focus restore, the
 outside-focus SKIP and the navigatr jump's verdict are decided here too, so
 they are tested here.
 
@@ -32,14 +32,14 @@ def space(workspace_id, focused=False):
     return {"workspace_id": workspace_id, "label": workspace_id, "focused": focused}
 
 
-def tab(tab_id, workspace_id):
-    return {"tab_id": tab_id, "label": tab_id, "focused": False, "workspace_id": workspace_id}
+def tab(tab_id, workspace_id, focused=False):
+    return {"tab_id": tab_id, "label": tab_id, "focused": focused, "workspace_id": workspace_id}
 
 
-def pane(pane_id, tab_id, workspace_id):
+def pane(pane_id, tab_id, workspace_id, focused=False):
     return {
         "pane_id": pane_id,
-        "focused": False,
+        "focused": focused,
         "workspace_id": workspace_id,
         "tab_id": tab_id,
     }
@@ -48,16 +48,19 @@ def pane(pane_id, tab_id, workspace_id):
 def session(focused):
     """Three spaces, each with a tab and two panes, and `focused` is focused.
 
+    The focused space's first pane is the focused pane, as on a live server:
+    the navigatr opens with the cursor on it.
+
     The spaces before the focused one hold panes, so a count of the unfolded
     tree is much larger than the overlay's count. The lists are the ones the
     navigatr reads, keyed by the method that returns them.
     """
     names = ["w1", "w2", "w3"]
     workspaces = [space(name, focused=(name == focused)) for name in names]
-    tabs = [tab(name + ":t1", name) for name in names]
+    tabs = [tab(name + ":t1", name, focused=(name == focused)) for name in names]
     panes = []
     for name in names:
-        panes.append(pane(name + ":p1", name + ":t1", name))
+        panes.append(pane(name + ":p1", name + ":t1", name, focused=(name == focused)))
         panes.append(pane(name + ":p2", name + ":t1", name))
     return {
         "workspace.list": {"workspaces": workspaces},
@@ -91,9 +94,10 @@ def tree():
 
 
 def open_navigatr(focused):
-    """The overlay with the navigatr open, the way the user opens it: `j` on the root."""
+    """The overlay after the check's own first keys: the navigatr, every space folded."""
     surface = overlay_mod.Overlay(tree(), actions_mod.Context(FakeSession(session(focused))), out=io.StringIO())
-    surface.handle(overlay_mod.Key("char", "j"))
+    for key in live_check.OPEN_KEYS:
+        surface.handle(overlay_mod.Key("char", key.decode()))
     return surface
 
 
@@ -108,19 +112,29 @@ def is_focused_space(row):
 class TestTheCountIsTheOverlays(unittest.TestCase):
     """The moves to the focused space are the overlay's cursor moves."""
 
-    def test_the_focused_space_third_is_two_moves_away(self):
-        # w1 and w2 are folded, so the cursor passes two space rows and no
-        # pane row. The unfolded tree would say five.
-        self.assertEqual(count("w3"), 2)
+    def test_the_fold_leaves_the_cursor_on_the_focused_space(self):
+        # The navigatr opens on the focused pane, and `x` folds it into its
+        # space: nothing to press, however many spaces are above it.
+        self.assertEqual(count("w3"), 0)
+
+    def test_an_open_space_is_not_a_stop(self):
+        # Without the fold the space is a heading: no count of j/k reaches it.
+        surface = overlay_mod.Overlay(
+            tree(), actions_mod.Context(FakeSession(session("w3"))), out=io.StringIO()
+        )
+        surface.handle(overlay_mod.Key("char", "j"))
+        rows = surface._navigatr_visible()
+        space = next(i for i, row in enumerate(rows) if is_focused_space(row))
+        self.assertFalse(surface._is_stop(rows[space]))
 
     def test_the_overlay_cursor_lands_on_the_focused_space(self):
-        # Press `j` the counted number of times on the overlay the user
-        # opens: the cursor has to be on the focused space, not on a pane
-        # below it.
+        # Press the counted keys on the overlay the user opens: the cursor
+        # has to be on the focused space, not on a pane below it.
         moves = count("w3")
         surface = open_navigatr("w3")
-        for _ in range(moves):
-            surface.handle(overlay_mod.Key("char", "j"))
+        key = "j" if moves >= 0 else "k"
+        for _ in range(abs(moves)):
+            surface.handle(overlay_mod.Key("char", key))
         items = surface._navigatr_visible()
         landed = items[surface.navigatr.cursor]
         self.assertTrue(is_focused_space(landed), landed.label)
@@ -129,10 +143,15 @@ class TestTheCountIsTheOverlays(unittest.TestCase):
     def test_the_focused_space_first_is_no_move(self):
         self.assertEqual(count("w1"), 0)
 
-    def test_an_open_space_counts_its_own_rows(self):
-        # The focused space is open, so its own panes sit below it and are
-        # not in the way. Only the one space before it is a move.
-        self.assertEqual(count("w2"), 1)
+    def test_with_no_focused_pane_the_cursor_is_on_the_space(self):
+        # A session that reports no focused pane or tab: the deepest current
+        # row is the space itself, so there is nothing to press.
+        lists = session("w2")
+        for entry in lists["pane.list"]["panes"] + lists["tab.list"]["tabs"]:
+            entry["focused"] = False
+        self.assertEqual(
+            live_check.cursor_moves_to(tree(), FakeSession(lists), is_focused_space), 0
+        )
 
     def test_no_focused_space_is_no_count(self):
         self.assertIsNone(count(None))

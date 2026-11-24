@@ -214,7 +214,18 @@ STATUS_WORD_WIDTH = 7
 # rows of list, or the detail is not worth the list it would cost.
 MIN_DETAIL_HEIGHT = 12
 
-NAVIGATR_HINT ="the spaces, tabs and panes of this session"
+# The fold keys of the places tree, by what they do.
+FOLD_KEYS = {" ": "toggle", "x": "all", "h": "left", "l": "right"}
+
+# How many columns of a tree row's name are kept before its state is given
+# up: a long title loses its tail first, and the state is what the row is
+# for. Short of this, the state goes, and the name is cut last.
+TREE_LABEL_FLOOR = 16
+
+# How long the overlay waits for a key before it checks that the session is
+# still where it was opened (`_check_while_idle`). One socket round trip a
+# second while idle; a click elsewhere closes the overlay within it.
+IDLE_CHECK_SECONDS = 1.0
 
 # The agents navigatr: a flat list of every agent in the session, the ones
 # that want attention first.
@@ -231,20 +242,10 @@ AGENTS_HINT = "every agent in this session, the urgent ones first"
 # structure of the tree, and the structure is not decoration. The layer and
 # group icons are the font's, and `icons = false` still turns those off.
 DEFAULT_BRANCH = "▾"
-DEFAULT_TEE = "├─"
-DEFAULT_ELBOW = "└─"
 
 # The marker of a space that is folded: its rows are hidden, so the space
 # says so rather than looking open.
 DEFAULT_COLLAPSED = "▸"
-
-# The marker that says which row is the current one.
-#
-# It is a marker, not decoration: a current row that is not marked is a
-# row the user cannot tell apart from the others. So it has a fallback for
-# a terminal with the glyphs turned off, and the fallback is the same
-# plain character the icon is.
-DEFAULT_ARROW = "→"
 
 # The key that opens the filter.
 #
@@ -579,21 +580,23 @@ class Overlay:
         # The navigatr, when it is open. It holds the tree of the session
         # and the cursor on it; the layers are untouched while it is.
         self.navigatr = None
-        # Which spaces are folded in the navigatr, by workspace id.
+        # Which spaces and tabs are folded in the navigatr, keyed by
+        # (kind, id).
         #
         # The state lives here and not in the rows, because the rows are
         # rebuilt every time the navigatr is opened: a fold that lived in a
         # row would be forgotten the moment the user closed the navigatr and
-        # opened it again. The key is the workspace id, not the row's
-        # place, so a fold survives the tree being rebuilt.
+        # opened it again. The key is the id, not the row's place, so a fold
+        # survives the tree being rebuilt.
         #
-        # A space that is not in here is folded by default -- except the
-        # space the session is in, which is open. So the navigatr opens as
-        # a list of spaces and the user opens the one they want.
+        # A space or a tab that is not in here is open.
         self._folds = {}
-        # The spaces that are folded, for this render. It is computed once
-        # per render and read by the row composer.
+        # The (kind, id) keys of the rows folded in this render. It is
+        # computed once per render and read by the row composer.
         self._folded = set()
+        # The rows with nothing under them, by `id()`, for this render: they
+        # are leaves, whatever their kind.
+        self._childless = set()
         # The rearranging: the mode, what is being carried, and which way a
         # pane would be split into the tab it is dropped into.
         self._rearranging = False
@@ -741,7 +744,9 @@ class Overlay:
     def _hint_text(self, layer=None):
         """The hint line above the rows, whatever is on the screen."""
         if self.navigatr is not None:
-            return AGENTS_HINT if self._is_agents() else NAVIGATR_HINT
+            # The places tree has no hint: its title says what it is, and
+            # the row is worth more as a row of the tree.
+            return AGENTS_HINT if self._is_agents() else ""
         return layer.hint if layer is not None else ""
 
     def _detail_rows(self, rows=None):
@@ -817,6 +822,10 @@ class Overlay:
             lines.append(self._line(row.path, self.palette.hint, inner, outside=True))
         if row.cwd:
             lines.append(self._line(row.cwd, self.palette.chord, inner, outside=True))
+        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB) and row.desc:
+            # A space or a tab has no directory; what it holds goes here,
+            # because its row only says what needs the user.
+            lines.append(self._line(row.desc, self.palette.chord, inner, outside=True))
         while len(lines) < DETAIL_ROWS:
             lines.append("")
         return lines[:DETAIL_ROWS]
@@ -1105,9 +1114,17 @@ class Overlay:
         # The agents list is flat, so it is composed by another composer:
         # no tree markers, no kind glyph, and the status is spelled out.
         numbers = self._navigatr_numbers(items)
-        compose = self._agent_line if self._is_agents() else self._navigatr_line
+        if self._is_agents():
+            lines.extend(
+                self._agent_line(row, index, inner, numbers.get(index, ""))
+                for index, row in list(enumerate(items))[start:end]
+            )
+            return lines
+        here = self._here(items)
         lines.extend(
-            compose(row, index, inner, numbers.get(index, ""))
+            self._navigatr_line(
+                row, index, inner, numbers.get(index, ""), here=index == here
+            )
             for index, row in list(enumerate(items))[start:end]
         )
         return lines
@@ -1166,76 +1183,147 @@ class Overlay:
             lines.append(self._line(empty, self.palette.err, inner))
         return lines
 
-    def _folded_spaces(self, rows):
-        """The spaces whose rows are hidden, by workspace id.
+    def _fold_key_of(self, row):
+        """The key a row's fold is kept under, or None when it cannot fold.
 
-        A space is folded when the user said so, or when the user has not
-        said anything about it and it is not the space the session is in.
-        So the navigatr opens as a list of spaces, with the current one
-        open, and the user opens the others as they want them.
-
-        **A filter suspends the folds.** A filter is an explicit request to
-        see something, and a place the filter cannot reach is a place the
-        user cannot go to. So while a filter is in force every space is
-        open, and the folds come back when the filter is cleared.
+        A space and a tab fold; a pane is a leaf, and so is a space or a tab
+        with nothing under it (a marker on it would promise rows that are
+        not there). The key is the kind and the id, so a space and a tab
+        can never share one.
         """
-        if self._query():
-            return set()
-        focused = ""
-        for row in rows:
-            if row.kind == navigatr_mod.WORKSPACE and row.current:
-                focused = row.params.get("workspace_id", "")
-                break
-        folded = set()
-        for row in rows:
-            if row.kind != navigatr_mod.WORKSPACE:
-                continue
-            space_id = row.params.get("workspace_id", "")
-            if self._folds.get(space_id, space_id != focused):
-                folded.add(space_id)
-        return folded
+        if id(row) in self._childless:
+            return None
+        if row.kind == navigatr_mod.WORKSPACE:
+            return (row.kind, row.params.get("workspace_id", ""))
+        if row.kind == navigatr_mod.TAB:
+            return (row.kind, row.params.get("tab_id", ""))
+        return None
+
+    def _is_folded(self, row):
+        """True when the row's children are hidden.
+
+        A space or a tab is open until it is folded: the navigatr opens
+        with the whole tree in view and the cursor on the current pane.
+        """
+        key = self._fold_key_of(row)
+        if key is None:
+            return False
+        return self._folds.get(key, False)
+
+    def _hides_lone_tab(self):
+        """True when the tab that is its space's only child is not drawn.
+
+        The lone tab says nothing its space does not, so its panes are drawn
+        one level up. While rearranging it is drawn: a tab is a drop target.
+        """
+        return not self._rearranging
+
+    def _hides_tab(self, row):
+        """True when the row is a tab the view does not draw.
+
+        A lone tab says nothing its space does not, and a single tab (one
+        pane) goes where its pane goes: either way the pane stands for it.
+        """
+        return (
+            row.kind == navigatr_mod.TAB
+            and (row.lone or row.single)
+            and self._hides_lone_tab()
+        )
+
+    def _display_depth(self, row):
+        """How far the row is indented: one level less under a hidden tab."""
+        if (
+            row.kind == navigatr_mod.PANE
+            and (row.lone or row.single)
+            and self._hides_lone_tab()
+        ):
+            return max(0, row.depth - 1)
+        return row.depth
+
+    def _row_label(self, row):
+        """The row's name: a pane that stands for its tab is named after both."""
+        label = self._plain_text(row.label)
+        if (
+            row.kind == navigatr_mod.PANE
+            and row.single
+            and row.tab_label
+            and self._hides_lone_tab()
+        ):
+            return "%s · %s" % (self._plain_text(row.tab_label), label)
+        return label
+
+    def _is_stop(self, row):
+        """True when the cursor stops on the row.
+
+        Every place `enter` goes is a pane: a space or a tab goes to one of
+        its panes, which has a row of its own. So the cursor stops on the
+        panes, and on a space or a tab only when it is the way in: folded,
+        or with nothing under it. While rearranging every row is a stop: a
+        tab is picked up, and a space is put down on.
+        """
+        if self._rearranging or self._is_agents():
+            return True
+        if row.kind not in (navigatr_mod.WORKSPACE, navigatr_mod.TAB):
+            return True
+        key = self._fold_key_of(row)
+        return key is None or key in self._folded
+
+    def _snap_cursor(self, rows, direction=1):
+        """Put the cursor on a stop: the nearest one in `direction`, else the other way."""
+        cursor = self.navigatr.cursor
+        if not rows or self._is_stop(rows[cursor]):
+            return
+        for step in (direction, -direction):
+            index = cursor + step
+            while 0 <= index < len(rows):
+                if self._is_stop(rows[index]):
+                    self.navigatr.cursor = index
+                    return
+                index += step
 
     def _folded_rows(self, rows):
-        """The rows of the tree with the folded spaces' children hidden.
+        """The rows of the tree as the folds show them.
 
-        The space's own row stays: it is the row that says the space is
-        there, and it is what the numbers aim at. Only the rows under it go.
+        A folded row stays -- it says the space or the tab is there, and
+        the numbers aim at the spaces -- and the rows under it go. A lone
+        tab is not drawn and its panes are, one level up.
 
-        A row at the top level -- a tab whose space is gone, a loose pane --
-        is not under any space, so it is never hidden. That is what the
-        depth is for: the children of a space are the rows under it.
+        **A filter suspends the folds**: a place the filter cannot reach is
+        a place the user cannot go. The folds come back when it is cleared.
         """
-        folded = self._folded_spaces(rows)
-        self._folded = folded
-        if not folded:
-            return rows
+        self._childless = {
+            id(row)
+            for index, row in enumerate(rows)
+            if index + 1 >= len(rows) or rows[index + 1].depth <= row.depth
+        }
+        folding = not self._query()
+        hide_lone = self._hides_lone_tab()
+        self._folded = set()
         out = []
-        hiding = False
+        hidden_below = None
         for row in rows:
-            if row.depth == 0:
-                hiding = (
-                    row.kind == navigatr_mod.WORKSPACE
-                    and row.params.get("workspace_id", "") in folded
-                )
-                out.append(row)
+            if hidden_below is not None and row.depth > hidden_below:
                 continue
-            if hiding:
+            hidden_below = None
+            if hide_lone and self._hides_tab(row):
                 continue
             out.append(row)
+            if folding and self._is_folded(row):
+                self._folded.add(self._fold_key_of(row))
+                hidden_below = row.depth
         return out
 
     def _navigatr_visible(self):
         """The navigatr's rows, narrowed by the filter, cursor clamped.
 
-        **The filter keeps the structure.** A space or a tab row is a
-        heading, and it is shown when one of the rows under it survived
-        the filter: a tree without its headings is a list, and the list
-        is what the agents navigatr is for.
+        **The filter keeps the structure.** A space or a tab row is shown
+        when one of the rows under it survived the filter: a tree without
+        its headings is a list, and the list is what the agents navigatr is
+        for.
 
-        The cursor is clamped here, every time the rows are asked for:
-        the filter can shrink the list under it, and a cursor past the
-        end of the list points at nothing. It is also moved off a
-        heading: the cursor never stops on one.
+        The cursor is clamped here, every time the rows are asked for: the
+        filter can shrink the list under it, and a cursor past the end of
+        the list points at nothing.
         """
         if self.navigatr is None:
             return []
@@ -1251,12 +1339,12 @@ class Overlay:
                 if parent >= 0 and keep[index]:
                     keep[parent] = True
         visible = [row for row, shown in zip(rows, keep) if shown]
-        if not visible:
-            self.navigatr.cursor = 0
-        else:
-            self.navigatr.cursor = self._selectable_row(
-                visible, max(0, min(self.navigatr.cursor, len(visible) - 1))
-            )
+        self.navigatr.cursor = (
+            max(0, min(self.navigatr.cursor, len(visible) - 1)) if visible else 0
+        )
+        # A fold, a number or the end of the rearranging can leave the cursor
+        # on a heading: it goes on to the first pane under it.
+        self._snap_cursor(visible)
         return visible
 
     def _navigatr_parent(self, rows, index):
@@ -1265,43 +1353,24 @@ class Overlay:
         The tree is a flat list of rows in tree order, so a row's parent
         is the nearest row above it with a smaller depth.
         """
-        depth = rows[index].depth
+        depth = self._display_depth(rows[index])
         for candidate in range(index - 1, -1, -1):
-            if rows[candidate].depth < depth:
+            if self._display_depth(rows[candidate]) < depth:
                 return candidate
         return -1
 
-    def _navigatr_selectable(self, row):
-        """True when the cursor can stop on this row.
+    def _here(self, rows):
+        """The index of the row that says where the session is, or -1.
 
-        A tab is a heading, not a destination, so the cursor never stops on
-        one. While rearranging it is the other way round: a tab is exactly
-        what the user wants to aim at -- the tab a pane is dropped into, or
-        the tab another tab takes the place of. So the tab rows become
-        targets for as long as the rearranging is on.
+        The current space, tab and pane are all marked current; the mark
+        goes on the deepest of them that is drawn, so a folded space still
+        says "you are in here" and an open one says which pane.
         """
-        if row.selectable:
-            return True
-        return bool(self._rearranging) and row.kind == navigatr_mod.TAB
-
-    def _selectable_row(self, items, index):
-        """The index of the row the cursor can stop on, nearest `index`.
-
-        The tab rows are headings, not destinations, so the cursor never
-        stops on one. If the row it was on is a heading -- the filter can
-        leave it there -- it moves to the nearest row it can stop on: the
-        row below it first, because a heading is followed by the rows it
-        groups.
-        """
-        if 0 <= index < len(items) and self._navigatr_selectable(items[index]):
-            return index
-        for candidate in range(index + 1, len(items)):
-            if self._navigatr_selectable(items[candidate]):
-                return candidate
-        for candidate in range(index - 1, -1, -1):
-            if self._navigatr_selectable(items[candidate]):
-                return candidate
-        return index
+        here = -1
+        for index, row in enumerate(rows):
+            if row.current:
+                here = index
+        return here
 
     def _cursor_to_the_first_match(self):
         """Put the cursor on the first row the filter matched.
@@ -1310,35 +1379,16 @@ class Overlay:
         than the list of matches: the space and the tab above a pane that
         matched are shown as well, so the user can see where the pane
         is. The cursor goes to what matched.
-
-        A match that is a heading -- a tab -- is not a place, so the
-        cursor goes to the first place under it: the panes it groups. A
-        tab with nothing under it has nowhere to go, and the overlay
-        says so instead of quietly going somewhere else.
         """
         if self.navigatr is None:
             return
         query = self.filter_query.lower()
         if not query:
             return
-        rows = self._navigatr_visible()
-        for index, row in enumerate(rows):
-            if query not in row.search.lower():
-                continue
-            if self._navigatr_selectable(row):
+        for index, row in enumerate(self._navigatr_visible()):
+            if query in row.search.lower():
                 self.navigatr.cursor = index
                 return
-            # A heading: the first place under it, if there is one.
-            for candidate in range(index + 1, len(rows)):
-                if self._navigatr_selectable(rows[candidate]):
-                    self.navigatr.cursor = candidate
-                    return
-            # Nothing under it: the cursor cannot go there, and the user
-            # is told why instead of being sent somewhere else.
-            self.navigatr.cursor = self._selectable_row(rows, index)
-            self.message = "that row is a heading, not a place"
-            self.message_kind = "err"
-            return
 
     def _navigatr_window(self, items, budget):
         """The slice of the tree on screen, with the cursor in the window.
@@ -1359,246 +1409,147 @@ class Overlay:
         return start, start + budget
 
     def _move_cursor(self, delta):
-        """Move the cursor by `delta` rows, and stop at either end.
+        """Move the cursor by `delta` stops, and stop at either end.
 
-        The headings are skipped: they are not destinations, and a tab
-        always has at least one pane, so there is nothing to go to by
-        stopping on one. A page of rows is a page of *destinations*, not
-        a page of lines.
+        A heading the cursor does not stop on is passed over: `j` from the
+        last pane of a space goes to the first pane of the next one.
         """
         if self.navigatr is None:
             return
         items = self._navigatr_visible()
-        if not items:
+        if not items or not delta:
             return
-        index = self.navigatr.cursor
-        if not 0 <= index < len(items) or not self._navigatr_selectable(items[index]):
-            index = self._selectable_row(items, index)
         step = 1 if delta > 0 else -1
-        left = abs(delta)
-        while left > 0:
-            candidate = index + step
-            while (
-                0 <= candidate < len(items)
-                and not self._navigatr_selectable(items[candidate])
-            ):
-                candidate += step
-            if not 0 <= candidate < len(items):
-                # There is nothing further in that direction.
+        cursor = self.navigatr.cursor
+        for _ in range(abs(delta)):
+            index = cursor + step
+            while 0 <= index < len(items) and not self._is_stop(items[index]):
+                index += step
+            if not 0 <= index < len(items):
                 break
-            index = candidate
-            left -= 1
-        self.navigatr.cursor = index
+            cursor = index
+        self.navigatr.cursor = cursor
 
-    def _navigatr_line(self, row, index, width, number=""):
+    def _navigatr_line(self, row, index, width, number="", here=False):
         """One row of the tree, as ONE composed line.
 
-        The row is not a set of table columns. The marker and the content
-        it marks move together: the kind of the row, the marker of the
-        current one and the name all start one column after the end of
-        that row's own branch marker -- the glyph's column is the
-        marker's end column plus one.
+        From the left: the "you are here" column, the cursor, the number of
+        a space, the indentation, the fold marker of a space or a tab (a
+        pane has none) and the name. On the right, what the row holds that
+        needs the user: a space (and a folded tab) counts its agents by
+        state, a pane names its agent and its state. The counts of tabs and
+        panes are in the detail region; the row says what needs you.
 
-        That is what the depth of a row used to be missing. The markers
-        were a narrow column on the left and the content was a flat wall
-        of labels on the right, so the eye had to join the two up, and the
-        tree converged instead of opening outward. Here the indentation
-        carries the depth, which is what a tree is.
+        There are no branch connectors: three levels read by indentation,
+        and the connectors were a third of a narrow row.
         """
         on_band = self.navigatr is not None and index == self.navigatr.cursor
         # A row on the band is ONE run: the reset that closes a colour
-        # closes the background too, so the parts of a band row are not
-        # closed between them. `close` is what says whether a part closes
-        # its own colour, and it is False on the band -- the band is
-        # closed once, at the end of the row, by `_band`.
-        #
-        # It matters for the parts that are painted *inside* the row:
-        # the kind glyph and the marker of the current row. A reset after
-        # either of them ended the band there, and the rest of the row
-        # was drawn in the panel's background colour on the terminal's own
-        # background: invisible. The band was a short stripe behind the
-        # first two columns and the row under the cursor was gone.
+        # closes the background too, so no part of a band row closes its
+        # colour. The band is closed once, at the end of the row, by `_band`.
         close = not on_band
-        cursor = self._cursor_marker(index, on_band)
-        # The kind of the row: a space, a tab or a pane. The agent is not a
-        # row of its own any more -- it is folded into the pane that hosts
-        # it. The glyph is the font's; the word is the fallback for a
-        # terminal without it, because the tree's shape does not say what a
-        # row is.
-        #
-        # The colour says how deep the row is: the deeper, the brighter,
-        # so the leaves -- the things you can jump to -- stand out and
-        # the structure recedes.
-        kind = self.visuals.group_icon(row.kind) or self.visuals.kind_label(row.kind)
-        kind = self._paint(
-            kind,
-            self._row_colour(self.visuals.kind_colour(row.kind), on_band),
-            close,
-        )
-        current = " "
-        if row.current:
-            # The arrow that marks the current space, tab and pane. It is a
-            # plain character, like the tree's markers, so it survives
-            # `icons = false`: the tree is information, not decoration.
-            #
-            # The space is kept when there is no arrow, so the names of the
-            # rows at one depth start in the same column.
-            current = self._paint(
-                self.visuals.marker("arrow") or DEFAULT_ARROW,
-                self._row_colour(self.palette.accent, on_band),
-                close,
-            )
-        # The status is a right-hand column: it is drawn at the end of the
-        # row, after the label, and it outlasts the description when the row
-        # is cut (see `parts` below). Its width is the same on every row of
-        # the tree, so the description of every row ends in one column.
-        slot = self._status_slot()
-        status = ""
-        status_colour = ""
-        if row.status:
-            # The separator is only there when there is a glyph: a status
-            # with no glyph of its own is blanks in the column (below), not
-            # two spaces and a gap where a glyph should be.
-            category = navigatr_mod.status_category(row.status)
-            glyph = self.visuals.status_icon(category)
-            if glyph:
-                status = "  %s" % glyph
-                status_colour = self.visuals.status_colour(category)
-        if slot:
-            # A row with no status keeps the column as blanks. Without them
-            # its description would end a few columns to the right of the
-            # descriptions above and below it.
-            status += " " * (slot - table.visible_width(status))
-        # The label is the session's own data: a pane title can hold an
-        # escape sequence, and a program running in a pane could colour
-        # the overlay. The trust boundary moved when the tree started
-        # drawing socket data instead of only the user's own layers.toml,
-        # so the colour runs are stripped out of the label -- and only out
-        # of the label, because the overlay's own colours have to survive.
-        label = self._plain_text(row.label)
-        # The number has a slot of its own, two columns wide, and the slot
-        # is there whether the row has a number in it or not. It used to
-        # sit at the front of the label, and that pushed the name of a
-        # space two columns to the right of the name of the tab under it:
-        # the tree's names no longer marched with its depth. A number in
-        # a column of its own is a column, and the names march.
+        # The number has a slot of its own, two columns wide, there whether
+        # the row has a number or not: the names march with the depth.
         number_slot = self._paint(
             "%s " % number if number else "  ",
             self._row_colour(self.palette.chord, on_band),
             close,
         )
-        prefix = "%s%s %s%s %s %s " % (
+        key = self._fold_key_of(row)
+        if key is None:
+            fold = "  "
+        else:
+            folded = key in self._folded
+            glyph = (
+                self.visuals.marker("collapsed") or DEFAULT_COLLAPSED
+                if folded
+                else self.visuals.marker("branch") or DEFAULT_BRANCH
+            )
+            fold = self._paint(
+                glyph, self._row_colour(self.palette.hint, on_band), close
+            ) + " "
+        prefix = "%s%s%s%s" % (
             ROW_INDENT,
-            cursor,
             number_slot,
-            self._tree_cell(row),
-            kind,
-            current,
+            "  " * self._display_depth(row),
+            fold,
         )
-        # What the row holds: the counts of a space or a tab, the agent of
-        # a pane. It is context, not content, so it is drawn in the muted
-        # colour: the name is what the row is for.
-        #
-        # It is the session's own data too -- the agent's name and the
-        # names of the space and the tab -- so it is stripped like the
-        # label is.
-        desc = "  %s" % self._plain_text(row.desc) if row.desc else ""
+        # The label is the session's own data: a pane title can hold an
+        # escape sequence, so it is stripped -- only the label, because the
+        # overlay's own colours are applied after.
+        label = self._row_label(row)
 
-        # The status and the description are *dependent* elements: they
-        # are dropped before the label is cut, so the row ends cleanly
-        # instead of in a bare ellipsis. "A note that outlives its chord
-        # is worse than no note", and a status cut off at the edge of the
-        # frame is a status the user cannot read.
-        #
-        # The status goes first and the description next: the description
-        # is what the row holds, the status is how it is doing. The number
-        # gives up its room after them and before the label is cut.
-        #
-        # The parts are listed in the order they are drawn -- the
-        # description, then the status -- and carry the order they are
-        # given up as their priority. Both are at the right-hand end: the
-        # description is right-aligned against the status column, so the
-        # gap between the name and the description is whatever is left
-        # over, and it is never less than the two spaces the description
-        # starts with.
+        # The right-hand parts: (text, priority, head, colour, right). The
+        # highest priority is given up first, and only when the name would
+        # otherwise be cut below TREE_LABEL_FLOOR columns: the state is what
+        # the row is for, and a long title gives up its tail before it.
         parts = []
-        if desc:
-            parts.append(
-                (desc, 0, False, self._row_colour(self.palette.hint, on_band), True)
-            )
-        if status:
-            # The status is drawn at the right-hand end of the row, so the
-            # glyphs of a whole list line up: that is what makes them a
-            # column the eye can scan instead of a colour it has to find
-            # in every line.
-            parts.append(
-                (status, 1, False, self._row_colour(status_colour, on_band), True)
-            )
-        # The number is in the prefix, in a slot of its own, so there is
-        # no number to give up here.
-        label, kept = self._fit_row(prefix, label, parts, width)
-        used = (
-            table.visible_width(prefix)
-            + table.visible_width(label)
-        )
+        if row.kind == navigatr_mod.PANE:
+            if row.desc:
+                parts.append(
+                    (
+                        "  %s" % self._plain_text(row.desc),
+                        1,
+                        False,
+                        self._row_colour(self.palette.hint, on_band),
+                        True,
+                    )
+                )
+            if row.status:
+                category = navigatr_mod.status_category(row.status)
+                colour = self._row_colour(self.visuals.status_colour(category), on_band)
+                glyph = self.visuals.status_icon(category)
+                if glyph:
+                    parts.append(("  %s" % glyph, 0, False, colour, True))
+                parts.append(
+                    (" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)
+                )
+        elif row.kind == navigatr_mod.WORKSPACE or key in self._folded:
+            # The tally: the agents under the row, by state, the urgent
+            # ones first. The least urgent is given up first.
+            for order, (category, count) in enumerate(row.tally):
+                glyph = self.visuals.status_icon(category)
+                text = "%s%d" % (glyph, count) if glyph else "%d %s" % (count, category)
+                parts.append(
+                    (
+                        ("  " if order == 0 else " ") + text,
+                        order,
+                        False,
+                        self._row_colour(self.visuals.status_colour(category), on_band),
+                        True,
+                    )
+                )
+        # One column is kept free at the right, so the state does not touch
+        # the frame. The band still runs to the edge.
+        room = max(1, width - 1)
+        label, kept = self._fit_row(prefix, label, parts, room, floor=TREE_LABEL_FLOOR)
+        used = table.visible_width(prefix) + table.visible_width(label)
         line = "%s%s%s" % (
             prefix,
             self._paint(
                 label,
-                self._row_colour(self._name_colour(row, index), on_band),
+                self._row_colour(self._name_colour(row, index, here), on_band),
                 close,
             ),
-            self._draw_parts(kept, used, width, close),
+            self._draw_parts(kept, used, room, close),
         )
-        # A row is one line, and one line is at most as wide as the frame's
-        # inside: a line as wide as the terminal wraps the cursor, and
-        # every line after it lands a column to the left.
-        #
-        # The cut does not close the colour run on a band row: the band is
-        # closed once, at the end of the row, and a reset in the middle of
-        # it ends the band and leaves the rest of the row off it.
+        # A row is one line, at most as wide as the frame's inside: a line
+        # as wide as the terminal wraps. The cut does not close the colour
+        # run on a band row: the band is closed once, at the end.
         return self._band(
-            table.truncate(line, width, close=not on_band), width, on_band
+            table.truncate(line, room, close=not on_band), width, on_band
         )
 
-    def _status_slot(self):
-        """The width of the tree's status column, or 0 when it has none.
+    def _here_colour(self):
+        """The colour of the name of the row the session is on.
 
-        Once any row of the tree has a glyph to draw, every row keeps the
-        column: a row with no status, or a status with no glyph, is blanks
-        there. The descriptions are right-aligned against the column, so
-        without the blanks they would be ragged again.
-
-        The width is set by the whole tree, not by the rows on screen: a
-        filter that hides the rows with statuses must not move the column.
-        With no glyph anywhere there is no column, and no room is kept.
+        The cursor is the band; where the session is, is the name: the
+        accent, bold and underlined, so it is found again after the cursor
+        has moved, and a focused space stands apart from the other spaces.
         """
-        if self.navigatr is None:
-            return 0
-        widths = [
-            table.visible_width("  %s" % glyph)
-            for glyph in (
-                self.visuals.status_icon(navigatr_mod.status_category(row.status))
-                for row in self.navigatr.rows
-                if row.status
-            )
-            if glyph
-        ]
-        return max(widths, default=0)
+        return self.palette.accent + self.palette.bold + self.palette.underline
 
-    def _cursor_colour(self, index):
-        """The colour of the row the cursor is on, or "".
-
-        The name of the row under the cursor is drawn in the accent, so
-        the row you are about to act on is the one that stands out. It is
-        a deliberate run, and it is closed again by `_paint` -- the
-        cursor's colour used to run on into the rest of the row.
-        """
-        if self.navigatr is not None and index == self.navigatr.cursor:
-            return self.palette.accent + self.palette.bold
-        return ""
-
-    def _name_colour(self, row, index):
+    def _name_colour(self, row, index, here=False):
         """The colour a row's name is drawn in.
 
         **The three tiers of the tree are told apart by their colour, not
@@ -1614,14 +1565,14 @@ class Overlay:
         is therefore the only row that names that place -- is not a
         heading, and it is drawn like the pane it is: it is a place.
         """
-        colour = self._cursor_colour(index)
-        if colour:
-            return colour
+        if here:
+            return self._here_colour()
         if row.kind == navigatr_mod.WORKSPACE:
             # A space is a section: the loudest thing on its own branch.
             return self.palette.accent + self.palette.bold
-        if not row.selectable:
-            # A heading, not a place: it recedes.
+        if row.kind == navigatr_mod.TAB and row.depth > 0:
+            # A tab in a space is the group heading: it recedes. A tab whose
+            # space is gone is the only row naming that place, so it is not.
             return self.palette.hint
         return ""
 
@@ -1648,17 +1599,6 @@ class Overlay:
         # row was drawn in the panel's background colour on the
         # terminal's own background: invisible.
         close = not on_band
-        cursor = self._cursor_marker(index, on_band)
-        current = " "
-        if row.current:
-            # The arrow that marks the focused agent. It is a plain
-            # character, like the tree's markers, so it survives
-            # `icons = false`.
-            current = self._paint(
-                self.visuals.marker("arrow") or DEFAULT_ARROW,
-                self._row_colour(self.palette.accent, on_band),
-                close,
-            )
         category = navigatr_mod.status_category(row.status)
         glyph = self.visuals.status_icon(category)
         # The status is the thing the eye should go to: an agent that is
@@ -1682,7 +1622,7 @@ class Overlay:
         )
         # The slot carries its own space, so the head starts in the same
         # column whether the row has a number in it or not.
-        prefix = "%s%s %s %s" % (ROW_INDENT, cursor, current, number_slot)
+        prefix = "%s%s" % (ROW_INDENT, number_slot)
         # The label is the session's own data, so the colour runs are
         # stripped out of it: only out of the label, because the overlay's
         # own colours have to survive.
@@ -1742,7 +1682,7 @@ class Overlay:
             head,
             self._paint(
                 label,
-                self._row_colour(self._cursor_colour(index), on_band),
+                self._row_colour(self._here_colour() if row.current else "", on_band),
                 close,
             ),
         )
@@ -1760,31 +1700,7 @@ class Overlay:
             table.truncate(line + tail, width, close=not on_band), width, on_band
         )
 
-    def _cursor_marker(self, index, on_band=False):
-        """The marker that says which row the cursor is on.
-
-        The cursor is a marker, not an index: the user has to be able to
-        see where they are without counting rows.
-
-        The colour is closed again here. Without the reset the accent ran
-        on into the rest of the row, and the tree markers, the glyph and
-        the name of the row under the cursor were all drawn in it.
-        """
-        if self.navigatr is not None and index == self.navigatr.cursor:
-            if on_band:
-                # The band is the highlight, so the marker does not need
-                # the bold -- and a bold that was not closed would run on
-                # into the rest of the row.
-                return "%s>" % self._row_colour(self.palette.accent, on_band)
-            return "%s%s%s%s" % (
-                self._row_colour(self.palette.accent, on_band),
-                self.palette.bold,
-                ">",
-                self.palette.reset,
-            )
-        return " "
-
-    def _fit_row(self, before, label, parts, width):
+    def _fit_row(self, before, label, parts, width, floor=None):
         """The parts of a row that fit in `width` columns.
 
         `before` is the fixed text at the left of the row. `parts` is a
@@ -1806,10 +1722,29 @@ class Overlay:
         prefix, so it is never given up and the names of the rows march
         with the depth of the tree.
 
+        `floor` keeps the parts and cuts the label instead, as long as the
+        label keeps that many columns (or all of itself, when it is
+        shorter): the tree's state outlasts the tail of a long title.
+
         Returns (label, kept): the label that fits, and the parts that
         survived, in the order they are drawn.
         """
         kept = [part for part in parts if part[0]]
+        if floor is not None:
+            label_room = min(table.visible_width(label), floor)
+
+            def measure():
+                return (
+                    table.visible_width(before)
+                    + label_room
+                    + sum(table.visible_width(part[0]) for part in kept)
+                )
+
+            while kept and measure() > width:
+                kept.remove(max(kept, key=lambda part: part[1]))
+            room = width - table.visible_width(before)
+            room -= sum(table.visible_width(part[0]) for part in kept)
+            return table.truncate(label, max(1, room)), kept
 
         def measure():
             return (
@@ -1922,43 +1857,6 @@ class Overlay:
         if not reset:
             return "%s%s" % (colour, text)
         return "%s%s%s" % (colour, text, self.palette.reset)
-
-    def _tree_cell(self, row):
-        """A row's branch markers: the tree, drawn with the plugin's glyphs.
-
-        The markers are the tree's own -- the herdr-navigator's, so the two
-        read as one family -- and they are box-drawing characters rather
-        than Nerd Font icons: the structure of the tree is not decoration,
-        so it survives `icons = false`.
-
-        The cell is as wide as the depth of the row and no wider. The
-        branch marker of a space is one column, so it is not padded: a
-        padded cell would put the content of a space and of the tab under
-        it in the same column, and the tree would close up again.
-        """
-        tee = self.visuals.marker("tee") or DEFAULT_TEE
-        elbow = self.visuals.marker("elbow") or DEFAULT_ELBOW
-        branch = self.visuals.marker("branch") or DEFAULT_BRANCH
-
-        width = max(len(tee), len(elbow))
-        bar = FRAME_VERTICAL + " " * max(0, width - 1)
-        blank = " " * width
-
-        if row.depth == 0:
-            if (
-                row.kind == navigatr_mod.WORKSPACE
-                and row.params.get("workspace_id", "") in self._folded
-            ):
-                # A folded space says so: its rows are hidden, and the
-                # marker is what says that without a word.
-                return self.visuals.marker("collapsed") or DEFAULT_COLLAPSED
-            return branch
-        parts = []
-        for last in row.ancestors_last:
-            parts.append(blank if last else bar)
-        marker = elbow if row.is_last else tee
-        parts.append(marker + " " * max(0, width - len(marker)))
-        return "".join(parts)
 
     def _input_body(self, layer, inner):
         """The lines of the input state: the prompt and what is being typed."""
@@ -2691,8 +2589,9 @@ class Overlay:
         half says less than one that is complete.
 
         The keys that cannot be guessed come first in the ladder, because
-        they are the ones nobody finds any other way: `h` and `l` fold a
-        space, `H` and `L` fold them all, and `r` starts the rearranging.
+        they are the ones nobody finds any other way: `space` folds a row,
+        `x` folds them all, `r` starts the rearranging and `←`/`→` walk the
+        tree.
         The numbers and the movement keys have been in the footer since
         the beginning and the user knows them.
         """
@@ -2727,14 +2626,12 @@ class Overlay:
                     return text
             return "esc back"
         for text in (
-            "esc back · 1-9 space · h/l fold · H/L all · r move · enter jump · ↑↓ j/k move",
-            "esc back · 1-9 space · h/l fold · r move · enter jump · ↑↓ j/k move",
-            "esc back · h/l fold · H/L all · r move · enter jump · ↑↓ j/k move",
-            "esc back · h/l fold · r move · enter jump · ↑↓ j/k move",
-            "esc back · h/l fold · r move · enter jump",
-            "esc back · h/l fold · enter jump · ↑↓ j/k move",
-            "esc back · enter jump · ↑↓ j/k move · /filter",
-            "esc back · enter jump · ↑↓ j/k move",
+            "esc back · 1-9 space · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",
+            "esc back · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",
+            "esc back · space fold · x all · ←→ walk · r move · enter jump",
+            "esc back · space fold · x all · r move · ←→ walk",
+            "esc back · space fold · x all · r move",
+            "esc back · space fold · x all",
             "esc back",
         ):
             if width is None or table.visible_width(text) <= width:
@@ -3015,6 +2912,11 @@ class Overlay:
         # The filter belongs to the layer it was typed in, and so does the
         # scroll: a fresh navigatr starts at the top with nothing hidden.
         self._reset_view()
+        if kind == navigatr_mod.PLACES:
+            # The cursor starts where the session is: the current pane.
+            here = self._here(self._navigatr_visible())
+            if here >= 0:
+                self.navigatr.cursor = here
 
     def _close_navigatr(self):
         """Leave the navigatr and go back to the root layer.
@@ -3040,9 +2942,12 @@ class Overlay:
         as it does in a layer: a filter in force is the last thing the
         user asked for, so it goes first and the navigatr stays.
 
-        `h` and `l` fold and unfold the space the cursor is in; `H` and `L`
-        fold and unfold every space. `r` starts the rearranging, which is
-        where a tab or a pane is picked up and put down somewhere else.
+        `space` folds or opens the row under the cursor (the space or tab a
+        pane is in); `x` folds every space, or opens them all when none is
+        open. `←`/`h` folds what the row is in (the cursor goes to it), and
+        `→`/`l` opens a folded row (the cursor goes to its first pane). `r`
+        starts the rearranging, where a tab or a pane is picked up and put
+        down somewhere else.
         """
         if key.name == "esc":
             if self.filter_query:
@@ -3093,8 +2998,8 @@ class Overlay:
             if self._rearranging:
                 self._rearrange_char(key.char)
                 return
-            if key.char in "hlHL":
-                self._fold_key(key.char)
+            if key.char in FOLD_KEYS:
+                self._fold_key(FOLD_KEYS[key.char])
                 return
             if key.char == "r":
                 self._start_rearranging()
@@ -3102,88 +3007,93 @@ class Overlay:
             self.message = "no binding for %r" % key.char
             self.message_kind = "err"
             return
+        if key.name in ("left", "right") and not self._rearranging:
+            self._fold_key(key.name)
+            return
         # The scroll keys: up, down, the page keys and ctrl+d / ctrl+u.
         self._scroll_by_key(key)
 
     # -- the folds ------------------------------------------------------------
 
-    def _space_of(self, rows, index):
-        """The workspace id of the space the row is in, or "".
-
-        The space of a row that IS a space is the row itself; the space of
-        anything under one is the nearest space above it.
-        """
-        if not 0 <= index < len(rows):
-            return ""
-        row = rows[index]
-        if row.kind == navigatr_mod.WORKSPACE:
-            return row.params.get("workspace_id", "")
-        for candidate in range(index - 1, -1, -1):
-            if rows[candidate].kind == navigatr_mod.WORKSPACE:
-                return rows[candidate].params.get("workspace_id", "")
-        return ""
-
-    def _fold_key(self, pressed):
-        """Fold or unfold a space, or every space."""
+    def _fold_key(self, action):
+        """Fold, open or walk the tree: `toggle`, `all`, `left` or `right`."""
         if self._is_agents():
+            if action in ("left", "right"):
+                return
             self.message = "there are no spaces to fold here"
             self.message_kind = "err"
             return
+        rows = self._navigatr_visible()
+        if not rows:
+            return
+        index = self.navigatr.cursor
+        row = rows[index]
+        key = self._fold_key_of(row)
+        folded = key is not None and key in self._folded
+        if action == "right" and not folded:
+            # Only a folded row has anything to open.
+            return
         if self._query():
-            # A filter is showing everything, so a fold would change
-            # nothing the user can see.
+            # A filter suspends the folds: a fold would change nothing the
+            # user can see.
             self.message = "the filter is showing everything"
             self.message_kind = "err"
             return
-        rows = self._navigatr_visible()
-        if pressed in "hl":
-            space_id = self._space_of(rows, self.navigatr.cursor)
-            if not space_id:
-                self.message = "there is no space here to fold"
+        if action == "all":
+            spaces = [
+                self._fold_key_of(r)
+                for r in rows
+                if r.kind == navigatr_mod.WORKSPACE and self._fold_key_of(r)
+            ]
+            if any(space not in self._folded for space in spaces):
+                self._set_folds({space: True for space in spaces})
+                return
+            # Opening them all opens the tabs in them too: "everything".
+            changes = {space: False for space in spaces}
+            changes.update(
+                {
+                    (r.kind, r.params.get("tab_id", "")): False
+                    for r in self.navigatr.rows
+                    if r.kind == navigatr_mod.TAB
+                }
+            )
+            self._set_folds(changes)
+            return
+        if key is None or (action == "left" and folded):
+            # A pane (or a row already folded): `space` and left fold what
+            # it is in, and the cursor goes to that row.
+            parent = self._navigatr_parent(rows, index)
+            if parent < 0 and action == "left":
+                return
+            if parent < 0:
+                self.message = "there is nothing here to fold"
                 self.message_kind = "err"
                 return
-            self._set_folds({space_id: pressed == "h"})
-            return
-        # H and L: every space there is.
-        self._set_folds(
-            {
-                row.params.get("workspace_id", ""): pressed == "H"
-                for row in rows
-                if row.kind == navigatr_mod.WORKSPACE
-            }
-        )
+            key = self._fold_key_of(rows[parent])
+            folded = False
+        if action == "toggle":
+            self._set_folds({key: not folded})
+        else:
+            self._set_folds({key: action == "left"})
 
     def _set_folds(self, changes):
-        """Fold or unfold spaces, and keep the cursor where it was.
+        """Fold or open rows, and keep the cursor where it was.
 
-        The cursor is a place in the list of visible rows, and folding
-        takes rows out of that list -- so the cursor is put back on the
-        row it was on. If that row was under a space that was folded,
-        the cursor goes to the space, which is still there.
+        The cursor is a place in the list of visible rows, and folding takes
+        rows out of it -- so the cursor goes back to the row it was on, or,
+        when that row was folded away, to the nearest row above it that is
+        still drawn: the space or the tab that hid it.
         """
         rows = self._navigatr_visible()
-        current = None
-        space = ""
-        if 0 <= self.navigatr.cursor < len(rows):
-            current = rows[self.navigatr.cursor]
-            space = self._space_of(rows, self.navigatr.cursor)
-
+        before = rows[: self.navigatr.cursor + 1]
         self._folds.update(changes)
         after = self._folded_rows(self.navigatr.rows)
-
-        if current is not None:
-            for index, row in enumerate(after):
-                if row is current:
+        for row in reversed(before):
+            for index, candidate in enumerate(after):
+                if candidate is row:
                     self.navigatr.cursor = index
                     return
-        for index, row in enumerate(after):
-            if (
-                row.kind == navigatr_mod.WORKSPACE
-                and row.params.get("workspace_id", "") == space
-            ):
-                self.navigatr.cursor = index
-                return
-        self.navigatr.cursor = self._selectable_row(after, 0)
+        self.navigatr.cursor = 0
 
     # -- the rearranging -----------------------------------------------------
 
@@ -3199,16 +3109,47 @@ class Overlay:
             self.message = "clear the filter (esc) to rearrange"
             self.message_kind = "err"
             return
+        row = self._cursor_row()
         self._rearranging = True
         self._carried = None
+        self._put_cursor_on(row)
         self.message = "enter picks it up, enter puts it down"
         self.message_kind = "ok"
 
     def _stop_rearranging(self):
         """Leave the rearranging, and put down whatever was carried."""
+        row = self._cursor_row()
         self._rearranging = False
         self._carried = None
+        self._put_cursor_on(row)
         self.message = ""
+
+    def _cursor_row(self):
+        """The row under the cursor, or None."""
+        if self.navigatr is None:
+            return None
+        rows = self._navigatr_visible()
+        return rows[self.navigatr.cursor] if rows else None
+
+    def _put_cursor_on(self, row):
+        """Keep the cursor on `row` when the rows drawn change around it.
+
+        The rearranging draws the tabs the tree hides, so an index would
+        point at another row. A row no longer drawn (a hidden tab) leaves
+        the cursor on the row after it: its pane.
+        """
+        if row is None or self.navigatr is None:
+            return
+        rows = self._folded_rows(self.navigatr.rows)
+        everything = self.navigatr.rows
+        position = next((i for i, r in enumerate(everything) if r is row), None)
+        if position is None:
+            return
+        for candidate in everything[position:]:
+            for index, drawn in enumerate(rows):
+                if drawn is candidate:
+                    self.navigatr.cursor = index
+                    return
 
     def _rearrange_char(self, pressed):
         """The keys the rearranging owns on top of the navigatr's."""
@@ -3221,7 +3162,7 @@ class Overlay:
             self.message = "split %s" % self._split
             self.message_kind = "ok"
             return
-        if pressed in "hlHLr":
+        if pressed == "r" or pressed in FOLD_KEYS:
             # A fold would take the row being carried out of the list, and
             # there would be nowhere to put it down.
             self.message = "esc leaves the rearranging first"
@@ -3333,12 +3274,6 @@ class Overlay:
             self.message = "there is nothing to go to"
             self.message_kind = "err"
             return
-        if not self._navigatr_selectable(rows[index]):
-            # A tab is a heading, not a place: the cursor never stops on
-            # one, and there is nothing to go to.
-            self.message = "that row is a heading, not a place"
-            self.message_kind = "err"
-            return
         # The cursor goes where the jump went, so the overlay and the session
         # agree if it is still open.
         self.navigatr.cursor = index
@@ -3417,6 +3352,38 @@ class Overlay:
             # The action left the overlay open on the root, so the root is
             # shown again and its read is taken again.
             self._read_root()
+
+    def _key_waiting(self, fd):
+        """True when a key arrives within IDLE_CHECK_SECONDS.
+
+        Without `select` (or when it fails) the read just blocks, as it
+        did before the idle check.
+        """
+        if select is None:
+            return True
+        try:
+            ready, _, _ = select.select([fd], [], [], IDLE_CHECK_SECONDS)
+        except (OSError, ValueError):
+            return True
+        return bool(ready)
+
+    def _check_while_idle(self):
+        """Close the overlay when the workspace or tab moved while it sat idle.
+
+        A popup is a session singleton and holds the keyboard where it was
+        opened, so the overlay closes when the session leaves its place --
+        and the session can leave without a key pressed here: a click on
+        another workspace. The check after an action does not see that, so
+        the place is read again whenever the overlay sits idle.
+
+        A context that could not be named at open is adopted, not compared,
+        as the root's read does.
+        """
+        if self.context.workspace_id is None or self.context.tab_id is None:
+            self.context.refresh()
+            return
+        if self._left_the_context():
+            self.running = False
 
     def _left_the_context(self):
         """True when the action moved the workspace or the tab.
@@ -3536,6 +3503,11 @@ class Overlay:
             self._read_root()
             self.render()
             while self.running:
+                if not self._key_waiting(fd):
+                    # Nothing pressed for a while: the session may have moved
+                    # under the overlay (a click on another workspace).
+                    self._check_while_idle()
+                    continue
                 try:
                     data = os.read(fd, 64)
                 except OSError:

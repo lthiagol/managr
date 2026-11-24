@@ -86,38 +86,38 @@ def is_focused_space(row):
     return row.kind == navigatr_mod.WORKSPACE and row.current
 
 
+# The keys the navigatr check presses first: open the places tree, fold
+# every space.
+OPEN_KEYS = [b"j", b"x"]
+
+
 def cursor_moves_to(tree, client, is_target):
-    """How many `j` presses reach the first row `is_target` matches, or None.
+    """The cursor moves to the first row `is_target` matches, or None.
 
-    The overlay is driven the way the check drives it: `j` on the root opens
-    the navigatr through the overlay's own key handling. So the cursor is
-    where that open leaves it, not assumed to be the first row, and the
-    rows are the overlay's own: its folds and its filter apply, and a row
-    counts only when the cursor can stop on it.
+    Positive is that many `j` presses, negative that many `k`, after
+    `OPEN_KEYS`: `j` on the root opens the navigatr, and `x` folds every
+    space. An open space is a heading the cursor passes over (it goes where
+    one of its panes goes), so the spaces are folded to be stops, and the
+    fold leaves the cursor on the space it was in.
 
-    Counting the unfolded tree is the bug this replaces: the overlay folds
-    every space but the focused one, so the rows under a folded space are
-    not moves at all, and the jump overshoots onto a pane.
+    The overlay is driven the way the check drives it, through its own key
+    handling, so the cursor is where those keys leave it and the rows are
+    the overlay's own: its folds and its filter apply.
     """
     surface = overlay_mod.Overlay(tree, Context(client), out=io.StringIO())
-    surface.handle(overlay_mod.Key("char", "j"))
-    if surface.navigatr is None:
-        return None
+    for key in OPEN_KEYS:
+        surface.handle(overlay_mod.Key("char", key.decode()))
+        if surface.navigatr is None:
+            return None
     items = surface._navigatr_visible()
-    stops = [
-        index for index, row in enumerate(items) if surface._navigatr_selectable(row)
-    ]
-    cursor = surface.navigatr.cursor
-    targets = [index for index in stops if is_target(items[index])]
-    if cursor not in stops or not targets:
+    targets = [index for index, row in enumerate(items) if is_target(row)]
+    if not targets:
         return None
-    moves = stops.index(targets[0]) - stops.index(cursor)
-    # The check only presses `j`, so a target above the cursor is out of reach.
-    return moves if moves >= 0 else None
+    return targets[0] - surface.navigatr.cursor
 
 
 def focused_workspace_row():
-    """How many `j` presses reach the focused space in the places navigatr, or None."""
+    """The cursor moves to the focused space in the places navigatr, or None."""
     tree = tree_mod.build(keymap=keymap_mod.build(labels={}), labels={})
     client = HerdrClient(default_socket_path())
     try:
@@ -321,13 +321,15 @@ def check_navigatr(ok):
 
     before_space = focused_workspace()
     before_pane = focused_pane()
-    out, err = run_overlay([b"j"] + [b"j"] * index + [b"\r"])
+    steps = [b"j"] * index if index >= 0 else [b"k"] * -index
+    out, err = run_overlay(OPEN_KEYS + steps + [b"\r"])
     seen = visible(out)
 
     if "╭─ places " not in seen:
         print("FAIL: the navigatr did not render")
         ok = False
-    if ">" not in seen:
+    # The cursor is the band: a background colour on the row under it.
+    if "\x1b[48;" not in out:
         print("FAIL: the navigatr has no visible cursor")
         ok = False
     if "esc back" not in seen:

@@ -132,15 +132,6 @@ class Row:
     status: str = ""
     search: str = ""
     desc: str = ""
-    # Whether the cursor can stop on this row.
-    #
-    # A tab row is not a destination: it is the group label of the panes
-    # under it, and a tab always has at least one pane, so focusing a
-    # tab lands on a pane anyway. The cursor skips it, and `enter` never
-    # goes to one. The space and the pane rows are destinations: the
-    # spaces are what the number keys aim at, and the panes are what the
-    # user is really navigating to.
-    selectable: bool = True
     # Where this row is, as a path: the space, the tab and the row's own
     # name. It is the detail region at the bottom of the panel, and it is
     # the full name -- the row itself is cut to fit.
@@ -148,6 +139,22 @@ class Row:
     # The directory the row's pane is in. The row does not show it; there
     # is no room for it there.
     cwd: str = ""
+    # How many agents under a space or a tab are in each state, in the
+    # attention order: (("blocked", 2), ("idle", 1)). It is what a space
+    # row says on the right -- "what needs me in there" -- and the counts of
+    # tabs and panes (`desc`) move to the detail region.
+    tally: tuple = ()
+    # A tab that is the only child of its space, and the panes under it.
+    # The tab row says nothing its space does not (a lone tab is mostly
+    # named "1"), so the view hides it and draws its panes one level up.
+    # It is shown while rearranging, where a tab is a drop target.
+    lone: bool = False
+    # A tab with one pane, and that pane: the tab row goes where its pane
+    # goes, so the view draws them as one row, the pane's, named after both.
+    # Like the lone tab, it is shown while rearranging.
+    single: bool = False
+    # The name of the tab a `single` pane stands in for.
+    tab_label: str = ""
 
 
 @dataclass
@@ -232,6 +239,19 @@ def _counts(*pairs):
     return " · ".join(_plural(count, word) for count, word in pairs)
 
 
+def _tally(statuses):
+    """The agents' states, counted, in the attention order."""
+    counts = {}
+    for status in statuses:
+        category = status_category(status)
+        counts[category] = counts.get(category, 0) + 1
+    return tuple(
+        (category, counts[category])
+        for category in ATTENTION_ORDER
+        if counts.get(category)
+    )
+
+
 def _pane_row(
     pane,
     agents_by_pane,
@@ -293,7 +313,9 @@ def _pane_row(
     return row, len(names)
 
 
-def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, heading):
+def _tab_rows(
+    tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, lone=False
+):
     """The tabs of one space, each with its panes under it.
 
     The tabs of a space and the orphan tabs are the same rows, and they
@@ -301,14 +323,15 @@ def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, h
     panes sit one deeper, `last` is the index of the last child -- the tabs
     and the loose panes of a space are its children together, so the flag
     is decided over both. `space_label` is "" for an orphan tab, whose space
-    is gone. `heading` says whether the tab is a group label (in a space) or
-    a destination (no space above it).
+    is gone. `lone` marks a tab that is the only
+    child of its space, and its panes: the view draws them one level up.
 
-    Returns (rows, panes, agents): the rows in order, and what they hold.
+    Returns (rows, panes, statuses): the rows in order, how many panes they
+    hold, and the status of every agent in them, one per agent.
     """
     rows = []
     panes = 0
-    agents = 0
+    statuses = []
     for index, tab in enumerate(tabs):
         tab_id = _id(tab, "tab_id")
         tab_label = _label(tab, "tab_id")
@@ -322,7 +345,7 @@ def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, h
         path = " / ".join(words)
 
         pane_rows = []
-        tab_agents = 0
+        tab_statuses = []
         for pane_index, pane in enumerate(tab_panes):
             pane_row, folded = _pane_row(
                 pane,
@@ -333,7 +356,11 @@ def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, h
                 search_prefix=prefix,
                 path_prefix=path,
             )
-            tab_agents += folded
+            tab_statuses.extend([pane_row.status] * folded)
+            pane_row.lone = lone
+            if not lone and len(tab_panes) == 1:
+                pane_row.single = True
+                pane_row.tab_label = tab_label
             pane_rows.append(pane_row)
 
         method, params = _focus(actions_mod.FOCUS_TAB, tab_id)
@@ -345,13 +372,14 @@ def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, h
             depth=depth,
             is_last=tab_last,
             current=bool(tab.get("focused")),
-            # A heading is skipped by the cursor and `enter` never goes to
-            # one: the panes under it are the places. A tab with no space is
-            # the place itself, so it is not a heading.
-            selectable=not heading,
             # The tab's own status: the aggregate Herdr reports for it.
             status=str(tab.get("agent_status") or ""),
-            desc=_counts((len(tab_panes), "pane"), (tab_agents, "agent")),
+            desc=_counts((len(tab_panes), "pane"), (len(tab_statuses), "agent")),
+            tally=_tally(tab_statuses),
+            # A lone tab with no pane is the only row naming that place, so
+            # it is drawn: nothing is dropped.
+            lone=lone and bool(tab_panes),
+            single=not lone and len(tab_panes) == 1,
         )
         tab_row.search = prefix
         tab_row.path = path
@@ -359,8 +387,8 @@ def _tab_rows(tabs, panes_by_tab, agents_by_pane, *, depth, last, space_label, h
         rows.extend(pane_rows)
 
         panes += len(tab_panes)
-        agents += tab_agents
-    return rows, panes, agents
+        statuses.extend(tab_statuses)
+    return rows, panes, statuses
 
 
 def build(workspaces, tabs, panes, agents):
@@ -435,25 +463,23 @@ def build(workspaces, tabs, panes, agents):
         children = len(space_tabs) + len(loose)
 
         space_panes = 0
-        space_agents = 0
+        space_statuses = []
         # The rows under the space. The space's own row comes first, so
         # they are collected and added after it.
         under = []
 
-        # A tab in a space is a group label, not a place: the cursor skips it
-        # and `enter` never goes to one. The panes under it are the places.
-        tab_rows, tab_pane_count, tab_agent_count = _tab_rows(
+        tab_rows, tab_pane_count, tab_statuses = _tab_rows(
             space_tabs,
             panes_by_tab,
             agents_by_pane,
             depth=1,
             last=children - 1,
             space_label=space_label,
-            heading=True,
+            lone=len(space_tabs) == 1 and not loose,
         )
         under.extend(tab_rows)
         space_panes += tab_pane_count
-        space_agents += tab_agent_count
+        space_statuses.extend(tab_statuses)
 
         for index, pane in enumerate(loose):
             pane_row, folded = _pane_row(
@@ -469,7 +495,7 @@ def build(workspaces, tabs, panes, agents):
             )
             under.append(pane_row)
             space_panes += 1
-            space_agents += folded
+            space_statuses.extend([pane_row.status] * folded)
 
         method, params = _focus(actions_mod.FOCUS_SPACE, space_id)
         space_row = Row(
@@ -484,8 +510,9 @@ def build(workspaces, tabs, panes, agents):
             desc=_counts(
                 (len(space_tabs), "tab"),
                 (space_panes, "pane"),
-                (space_agents, "agent"),
+                (len(space_statuses), "agent"),
             ),
+            tally=_tally(space_statuses),
         )
         space_row.search = space_label
         space_row.path = space_label
@@ -509,18 +536,15 @@ def build(workspaces, tabs, panes, agents):
     ]
     orphans = len(orphan_tabs) + len(orphan_panes)
 
-    # A tab whose space is gone has nothing above it and nothing under it:
-    # it is the only row that names that place, and a place the user cannot
-    # go to is a place that is dropped. So it stays a destination, even
-    # though a tab with a space above it is only a heading.
-    orphan_rows, _panes, _agents = _tab_rows(
+    # A tab whose space is gone is the only row that names that place, and
+    # a place the user cannot go to is a place that is dropped.
+    orphan_rows, _panes, _statuses = _tab_rows(
         orphan_tabs,
         panes_by_tab,
         agents_by_pane,
         depth=0,
         last=orphans - 1,
         space_label="",
-        heading=False,
     )
     rows.extend(orphan_rows)
 
@@ -715,15 +739,7 @@ def overview(client, pane_id=""):
     tab_count = sum(1 for row in tree if row.kind == TAB)
     pane_count = sum(1 for row in tree if row.kind == PANE)
 
-    counts = {}
-    for agent in agents:
-        category = status_category(str(agent.get("agent_status") or ""))
-        counts[category] = counts.get(category, 0) + 1
-    attention = tuple(
-        (category, counts[category])
-        for category in ATTENTION_ORDER
-        if counts.get(category)
-    )
+    attention = _tally(str(agent.get("agent_status") or "") for agent in agents)
 
     place = ()
     if pane_id:

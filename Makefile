@@ -15,7 +15,7 @@ HERE := $(CURDIR)
 .DEFAULT_GOAL := help
 .PHONY: help test check lint tree explain link unlink enable disable \
         config-install config-uninstall config-status config-print status \
-        install uninstall reload clean open print live-check \
+        install uninstall reload clean open print live-check screenshots \
         live-workspace-check \
         verify-claims api-check
 
@@ -124,6 +124,10 @@ live-workspace-check:
 ## verify-claims: prove the regression guards are real, by breaking the code
 verify-claims:
 	@$(PYTHON) scripts/verify_claims.py
+
+## screenshots: redraw the README's screenshots from a made-up session
+screenshots:
+	@$(PYTHON) scripts/screenshots.py
 
 ## api-check: measure the action map against the running Herdr
 api-check:

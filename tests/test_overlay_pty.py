@@ -139,7 +139,30 @@ def _run(keys, timeout=6.0, record_termios=False, columns=80, rows=24, driver=No
     )
 
 
+# The session moves while the overlay sits idle: the first read of the
+# focused place is where it was opened, every later one is another workspace
+# (a click on it in Herdr, no key pressed in the overlay).
+MOVES_WHILE_IDLE = DRIVER.replace(
+    """        if method == "pane.current":
+            return""",
+    """        if method == "pane.current":
+            if sum(1 for call in self.calls if call[0] == "pane.current") > 1:
+                return {"pane": {"pane_id": "w2:p1", "tab_id": "w2:t1", "workspace_id": "w2"}}
+            return""",
+)
+
+
 class TestOverlayPty(unittest.TestCase):
+    def test_the_overlay_closes_when_the_workspace_moves_while_idle(self):
+        # No key is pressed: the overlay notices on its own.
+        assert MOVES_WHILE_IDLE != DRIVER
+        _out, err, _during, _after = _run([], timeout=5.0, driver=MOVES_WHILE_IDLE)
+        self.assertIn("EXIT=0", err)
+
+    def test_the_overlay_stays_open_while_idle_in_its_place(self):
+        _out, err, _during, _after = _run([], timeout=2.5)
+        self.assertNotIn("EXIT=", err)
+
     def test_renders_the_root_layer_then_exits_on_escape(self):
         out, err = run_with_keys([b"\x1b"])
         self.assertIn("layers", out)
@@ -628,55 +651,23 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
         self.assertIn("╭─ places ", frame)
 
     def test_the_cursor_is_on_the_screen(self):
+        # The cursor is the band: a background colour on one row.
         out, err = self._run_driver([b"j", b"\x03"])
-        frame = ANSI.sub("", last_frame(out))
-        self.assertIn(">", frame, "the cursor is not visible")
+        self.assertIn("\x1b[48;", last_frame(out), "the cursor is not visible")
 
-    def _tree_rows(self, frame):
-        """The lines of the tree in the frame, in the order they are drawn."""
-        return [
-            line
-            for line in frame.split("\r\n")
-            if any(marker in line for marker in ("▾", "├─", "└─"))
-        ]
-
-    def test_the_content_starts_after_the_rows_own_marker(self):
-        # The marker and the content it marks move together: the content
-        # of a row starts one column after that row's own branch marker
-        # ends. The tree markers are a different width on every row now,
-        # so this is checked at more than one width.
+    def test_the_names_open_outward_in_a_real_terminal(self):
+        # Each level is indented further: the tree's names are not all in
+        # one column, at a narrow width or a wide one.
         for columns in (40, 80):
-            out, err = self._run_driver([b"j", b"\x03"], columns=columns)
+            out, err = self._run_driver([b"j", b"x", b"x", b"\x03"], columns=columns)
             frame = ANSI.sub("", last_frame(out))
-            rows = self._tree_rows(frame)
-            self.assertTrue(rows, "no tree at %d columns" % columns)
-            columns_of_content = []
-            for line in rows:
-                marker = None
-                for candidate in ("▾", "├─", "└─"):
-                    if candidate in line:
-                        marker = candidate
-                        break
-                self.assertIsNotNone(marker, "a row has no marker: %r" % line)
-                marker_end = line.index(marker) + len(marker)
-                after = line[marker_end:]
-                content = after.lstrip(" ")
-                self.assertTrue(content, "the row has no content: %r" % line)
-                start = marker_end + (len(after) - len(content))
-                self.assertEqual(
-                    start,
-                    marker_end + 1,
-                    "the content does not start after the marker at %d columns: %r"
-                    % (columns, line),
-                )
-                columns_of_content.append(start)
-            # And the tree opens outward: the rows are not all in one
-            # column.
-            self.assertGreater(
-                len(set(columns_of_content)),
-                1,
-                "every row is in the same column at %d columns: %r"
-                % (columns, columns_of_content),
+            starts = set()
+            for line in frame.split("\r\n"):
+                for name in ("ops", "bash"):
+                    if name in line and line.startswith("│"):
+                        starts.add(line.index(name))
+            self.assertEqual(
+                len(starts), 2, "the tree does not open at %d columns: %r" % (columns, starts)
             )
 
     def test_the_root_lists_the_navigatr_with_its_key(self):
@@ -708,7 +699,9 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
         self.assertNotIn("Traceback", err)
 
     def test_enter_jumps_and_closes_the_overlay(self):
-        out, err = self._run_driver([b"j", b"\r", b"\x03"])
+        # `x` folds every space, so a space is a stop, and `1` puts the
+        # cursor on the first one.
+        out, err = self._run_driver([b"j", b"x", b"1", b"\r", b"\x03"])
         self.assertIn("'workspace.focus'", err)
         self.assertIn("'workspace_id': 'w1'", err)
 
