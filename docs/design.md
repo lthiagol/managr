@@ -569,7 +569,7 @@ them.
   `plugin.pane.open` (`placement = "popup"`), retrying on `ui_busy` for about
   five seconds until the overlay's popup is gone. The directory travels in
   `env` (`MANAGR_START_DIR`), not `cwd`: the pane's command runs from the
-  plugin root and is a relative path. `tui` changes to that directory and
+  plugin root and is a relative path. `tui` changes to that directory, sets `PWD` to it (yazi starts from `$PWD`, not `getcwd()`), and
   `execv`s the tool; a missing tool or directory (or a failed exec) prints
   the message and waits for a key before exiting 1, because the popup closes
   with the process; a tool that quit closes it at once. A launch that cannot

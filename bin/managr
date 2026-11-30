@@ -129,6 +129,10 @@ def cmd_tui(args):
         return _fail_and_wait("managr: %s is not installed" % args.name)
     try:
         os.chdir(cwd)
+        # yazi starts in $PWD, not in getcwd(), and chdir() leaves PWD at the
+        # plugin root the pane runs from. lazygit reads getcwd(), which is why
+        # it showed the pane's repository while yazi did not.
+        os.environ["PWD"] = cwd
         os.execv(program, [args.name])
     except OSError as exc:
         return _fail_and_wait("managr: could not start %s: %s" % (args.name, exc))

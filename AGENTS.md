@@ -145,7 +145,7 @@ Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
 Each suite is a standalone `tests/test_*.py` script and `make test` runs every
 one, so a new file is picked up.
 
-**`make verify-claims` is a background job.** It runs 213 guards; each
+**`make verify-claims` is a background job.** It runs 214 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
 

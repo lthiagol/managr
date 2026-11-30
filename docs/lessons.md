@@ -152,6 +152,12 @@ overlay, not by opening herdr-navigator's. [design](design.md#the-overlay-and-it
 one thing a plugin cannot set from outside. The only way to name the window is
 to open the plugin's own pane. [design](design.md#the-binding-and-the-trigger)
 
+**yazi opened in the plugin's own directory.** `chdir()` moved the process but
+left `PWD` at the plugin root the pane runs from, and yazi starts in `$PWD`, not
+in `getcwd()`. lazygit reads `getcwd()` and was right all along. The
+`tui` entry now sets `PWD` with the directory; the entry test runs the tool
+with `PWD` at the plugin root and reads the value the tool sees. [design](design.md#the-tui-entries)
+
 **`prefix+?` collided with Herdr's native help.** An earlier version used
 `prefix+?` and moved the native panel to `prefix+shift+?`; on a kitty-protocol
 terminal the two bindings are ambiguous. The trigger is `prefix+space` now.

@@ -2526,6 +2526,26 @@ def check_tui_directory_guard_is_real():
     )
 
 
+def check_tui_pwd_guard_is_real():
+    """Move PWD to the start directory, not only the working directory.
+
+    yazi opens in $PWD, and chdir() leaves PWD at the plugin root the pane
+    runs from, so yazi showed the plugin's own repository while lazygit showed
+    the pane's. The entry test runs the tool with PWD at the plugin root and
+    reads the PWD the tool sees.
+    """
+    check_revert(
+        "a TUI whose PWD is left at the plugin root fails the entry tests",
+        [(
+            "bin/managr",
+            '        os.environ["PWD"] = cwd\n',
+            "",
+        )],
+        "test_entrypoint.py",
+        "the PWD the program is started with",
+    )
+
+
 def check_tui_exec_guard_is_real():
     """Do not replace the overlay with the program.
 
@@ -3527,6 +3547,7 @@ def main():
     check_agents_open_guard_is_real()
     check_tui_directory_guard_is_real()
     check_tui_exec_guard_is_real()
+    check_tui_pwd_guard_is_real()
     check_tui_split_guard_is_real()
     check_tui_popup_guards_are_real()
     check_wide_character_guard_is_real()
