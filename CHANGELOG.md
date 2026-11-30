@@ -1,0 +1,47 @@
+# Changelog
+
+User-facing changes, newest first. There are no releases yet, so entries are
+grouped by date. Internal refactors, tests and docs are left out; `git log`
+has them.
+
+## 2026-11-30
+
+### Added
+- A `[[tui]]` entry of your own (or a bundled tool whose command you changed)
+  opens in a popup of its own, titled "Tool", in the focused pane's directory.
+
+### Fixed
+- yazi opens in the focused pane's directory, not the plugin's folder.
+- lazygit, btop, yazi and your own TUIs no longer inherit Python's ignored
+  SIGPIPE and SIGXFSZ.
+
+## 2026-11-24
+
+### Changed
+- The places navigatr stops only on places, and the overlay closes when it is
+  idle elsewhere. New README.
+
+## 2026-11-23
+
+### Added
+- lazygit, btop and yazi as TUI entries, each in a popup titled with its
+  name; an uppercase key opens it in a split instead.
+- The root menu is grouped into layers, go to and tools, says where you are,
+  and shows what the agents are doing.
+- The places tree shows each row's description in a right-aligned column.
+- The overlay's border names the path below the root.
+
+### Fixed
+- A user layer keeps its bundled hint.
+- The navigatr's cursor row is always drawn, and the input cursor sits on the
+  text.
+- Every root row has a glyph; the agents glyphs exist in the Nerd Font.
+
+## 2026-11-22
+
+### Fixed
+- The installer writes the config file Herdr actually reads.
+
+## 2026-11-07
+
+- First version: a modal, layered keymap for Herdr.

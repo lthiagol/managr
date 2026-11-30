@@ -6,6 +6,7 @@ The contributor entry point. Read this before changing anything.
 - [`docs/design.md`](docs/design.md): what we decided, and why.
 - [`docs/lessons.md`](docs/lessons.md): bugs that actually happened.
 - [`docs/roadmap.md`](docs/roadmap.md): what is open.
+- [`CHANGELOG.md`](CHANGELOG.md): what changed for users, newest first. Add a line with every user-facing change.
 
 ## What this is
 
