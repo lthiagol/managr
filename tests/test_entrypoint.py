@@ -230,6 +230,36 @@ class TestTuiPanes(unittest.TestCase):
                 self.assertEqual(seen["pwd"], start)
                 self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(start))
 
+    def test_the_tool_does_not_inherit_an_ignored_sigpipe(self):
+        # CPython ignores SIGPIPE and an ignored disposition survives exec:
+        # `yes | head -1` in the tool would print "Broken pipe" on stderr.
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        bindir = os.path.join(base, "bin")
+        start = os.path.join(base, "project")
+        os.mkdir(bindir)
+        os.mkdir(start)
+        fake = os.path.join(bindir, "btop")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write(
+                '#!/bin/sh\nyes 2>"$TUI_OUT.err" | head -1 >/dev/null\n'
+                ': > "$TUI_OUT.done"\n'
+            )
+        os.chmod(fake, 0o755)
+        out = os.path.join(base, "out")
+        result = self._tui(
+            "btop",
+            {"MANAGR_START_DIR": start, "TUI_OUT": out},
+            bindir + os.pathsep + os.environ["PATH"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(out + ".done"))
+        with open(out + ".err", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "")
+
     def test_a_missing_tool_says_so_and_exits_1(self):
         import tempfile
 
@@ -242,6 +272,143 @@ class TestTuiPanes(unittest.TestCase):
         result = self._tui("lazygit", {}, os.environ["PATH"])
         self.assertEqual(result.returncode, 1)
         self.assertIn("no start directory", result.stderr)
+
+
+class TestTheCustomTuiPane(unittest.TestCase):
+    """A user's [[tui]] entry runs in the generic `tui-custom` popup."""
+
+    def test_the_manifest_has_the_generic_popup(self):
+        from managr import tomlite, tuipopup
+
+        with open(os.path.join(ROOT, "herdr-plugin.toml"), "r", encoding="utf-8") as handle:
+            panes = {p["id"]: p for p in tomlite.loads(handle.read())["panes"]}
+        pane = panes[tuipopup.CUSTOM_PANE]
+        self.assertEqual(pane["title"], "Tool")
+        self.assertEqual(pane["placement"], "popup")
+        self.assertEqual(pane["command"], ["python3", "bin/managr", "tui-custom"])
+
+    def test_pane_for_sends_every_other_entry_to_the_generic_pane(self):
+        from managr import actions, tuipopup
+
+        def entry(name, command):
+            return actions.Tui(key="k", name=name, command=tuple(command))
+
+        self.assertEqual(tuipopup.pane_for(entry("yazi", ["yazi"])), "tui-yazi")
+        self.assertEqual(tuipopup.pane_for(entry("gitui", ["gitui"])), "tui-custom")
+        self.assertEqual(
+            tuipopup.pane_for(entry("lazygit", ["lazygit", "--debug"])), "tui-custom"
+        )
+        self.assertEqual(tuipopup.pane_for(entry("x", [])), "")
+
+    def test_open_pane_with_an_argv_opens_the_generic_pane_and_passes_it(self):
+        import json
+        from managr import tuipopup
+
+        client = TestOpeningTheToolsPane.Client([])
+        error = tuipopup.open_pane(
+            client, "managr", "gitui", "/work", delay=0, argv=["gitui", "--watch"]
+        )
+        self.assertEqual(error, "")
+        (method, params), = client.calls
+        self.assertEqual(params["entrypoint"], "tui-custom")
+        self.assertEqual(params["env"]["MANAGR_START_DIR"], "/work")
+        self.assertEqual(json.loads(params["env"]["MANAGR_TUI_ARGV"]), ["gitui", "--watch"])
+
+    def _custom(self, env_extra, path):
+        env = dict(os.environ, PATH=path)
+        env.pop("MANAGR_START_DIR", None)
+        env.pop("MANAGR_TUI_ARGV", None)
+        env.update(env_extra)
+        return subprocess.run(
+            [sys.executable, ENTRY, "tui-custom"],
+            capture_output=True, text=True, cwd=ROOT, env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+    def test_it_runs_the_argv_in_the_start_directory_with_pwd(self):
+        import json
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        bindir = os.path.join(base, "bin")
+        start = os.path.join(base, "project")
+        os.mkdir(bindir)
+        os.mkdir(start)
+        fake = os.path.join(bindir, "gitui")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write(
+                "#!%s\nimport json, os, sys\n"
+                "json.dump({'pwd': os.environ.get('PWD'), 'cwd': os.getcwd(), "
+                "'argv': sys.argv[1:]}, open(%r, 'w'))\n"
+                % (sys.executable, os.path.join(base, "seen.json"))
+            )
+        os.chmod(fake, 0o755)
+        result = self._custom(
+            {
+                "MANAGR_START_DIR": start,
+                "MANAGR_TUI_ARGV": json.dumps(["gitui", "--watch", "a b"]),
+                "PWD": ROOT,
+            },
+            bindir + os.pathsep + os.environ["PATH"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(base, "seen.json"), encoding="utf-8") as handle:
+            seen = json.load(handle)
+        self.assertEqual(seen["argv"], ["--watch", "a b"])
+        self.assertEqual(seen["pwd"], start)
+        self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(start))
+
+    def test_the_custom_tool_does_not_inherit_an_ignored_sigpipe(self):
+        # The same claim as the bundled tool's: see TestTuiPanes.
+        import json
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        bindir = os.path.join(base, "bin")
+        start = os.path.join(base, "project")
+        os.mkdir(bindir)
+        os.mkdir(start)
+        fake = os.path.join(bindir, "gitui")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write(
+                '#!/bin/sh\nyes 2>"$TUI_OUT.err" | head -1 >/dev/null\n'
+                ': > "$TUI_OUT.done"\n'
+            )
+        os.chmod(fake, 0o755)
+        out = os.path.join(base, "out")
+        result = self._custom(
+            {
+                "MANAGR_START_DIR": start,
+                "MANAGR_TUI_ARGV": json.dumps(["gitui"]),
+                "TUI_OUT": out,
+            },
+            bindir + os.pathsep + os.environ["PATH"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(out + ".done"))
+        with open(out + ".err", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "")
+
+    def test_a_bad_argv_or_missing_program_fails_with_a_message(self):
+        import tempfile
+
+        start = tempfile.gettempdir()
+        for raw in ("", "not json", "[]", '"gitui"', "[1]", '[""]'):
+            with self.subTest(argv=raw):
+                result = self._custom(
+                    {"MANAGR_START_DIR": start, "MANAGR_TUI_ARGV": raw}, os.environ["PATH"]
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("no command", result.stderr)
+        result = self._custom(
+            {"MANAGR_START_DIR": start, "MANAGR_TUI_ARGV": '["gitui"]'}, ""
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("gitui is not installed", result.stderr)
 
 
 class TestTuiFailureWaits(unittest.TestCase):

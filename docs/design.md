@@ -577,10 +577,19 @@ them.
   `launch.log` in `HERDR_PLUGIN_STATE_DIR` (last 100 lines): the launcher has
   no terminal. Opening a popup live is not covered by the tests (it takes the
   keyboard): the manifest, the launcher's call and the overlay's hand-off are.
-- **The in-overlay hand-over is the fallback.** An entry whose command is
-  not the bundled `[<name>]` (the user changed it, or it is a new entry) has
-  no pane, since the pane's command is fixed in the manifest. The same goes
-  when the launcher cannot start. The overlay then restores the terminal
+- **Every other entry has the generic popup.** An entry whose command is
+  not the bundled `[<name>]` (a user's `[[tui]]`, or a bundled one whose
+  command was changed) cannot use a titled pane, whose command is fixed in
+  the manifest, and the manifest cannot name a pane per user entry. It opens
+  in `tui-custom` (titled "Tool", `bin/managr tui-custom`) the same way:
+  `bin/managr launch <name> <dir> --argv <json>`, and the argv travels in
+  `env` as `MANAGR_TUI_ARGV`, a JSON list of strings, because
+  `plugin.pane.open` takes env, not args. `tui-custom` decodes it (anything
+  but a non-empty list of strings is refused), changes to the directory,
+  sets `PWD`, resets SIGPIPE/SIGXFSZ and `execvp`s it; failures wait for a
+  key like `tui`.
+- **The in-overlay hand-over is the fallback** when the launcher cannot
+  start. The overlay then restores the terminal
   (cooked settings, default SIGINT, a clear screen, pending input flushed),
   changes to the pane's directory and `os.execvp`s the program: the same
   process, so the popup closes when the program quits. The executor only
@@ -592,8 +601,8 @@ them.
   happens: the overlay says "`<name>` is not installed" and stays open, and
   the split makes no pane.
 - **Signals are reset for the program.** CPython ignores SIGPIPE and SIGXFSZ
-  and an ignored signal survives exec, so `_hand_over` puts both back to the
-  default first.
+  and an ignored signal survives exec, so every path that execs a program (`_hand_over`,
+  `tui` and `tui-custom`) puts both back to the default first.
 - **The name is written as the terminal title** (OSC 2) just before the exec
   of the fallback,
   without control characters (C0 or C1).

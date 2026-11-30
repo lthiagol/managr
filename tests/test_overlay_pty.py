@@ -844,7 +844,7 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
         self.addCleanup(patcher.stop)
 
     # The launcher cannot start: the keys fall back to the exec.
-    LAUNCHER = "lambda name, cwd: False"
+    LAUNCHER = "lambda name, cwd, argv=None: False"
 
     def _run(self, keys):
         driver = self.DRIVER.replace("__SRCPATH__", os.path.join(ROOT, "src"))
@@ -904,9 +904,27 @@ class TestTuiPopupPty(TestTuiPty):
     """
 
     LAUNCHER = (
-        "lambda name, cwd: (open(os.environ['TUI_OUT'] + '.launch', 'w')"
-        ".write(name + '|' + cwd), True)[1]"
+        "lambda name, cwd, argv=None: (open(os.environ['TUI_OUT'] + '.launch', 'w')"
+        ".write(name + '|' + cwd + ('|' + ' '.join(argv) if argv is not None else '')),"
+        " True)[1]"
     )
+
+    def test_a_user_entry_asks_for_the_generic_popup_with_its_argv(self):
+        # gitui is not bundled: it has no titled pane, so the launcher is
+        # given its argv for the generic one, and the overlay does not exec.
+        fake = os.path.join(self.bin, "gitui")
+        shutil.copy(os.path.join(self.bin, "lazygit"), fake)
+        with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
+            handle.write(
+                '[[tui]]\nkey = "g"\nname = "gitui"\n'
+                'command = ["gitui", "--watch"]\nsplit_key = ""\n'
+            )
+        out, err = self._run([b"g"])
+        self.assertEqual(
+            self._read("launch"), "gitui|%s|gitui --watch" % self.pane_dir
+        )
+        self.assertIn("EXIT=0", err)
+        self.assertNotIn("TUI-RAN", out)
 
     def test_each_key_closes_the_overlay_and_asks_for_its_tools_popup(self):
         for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi")):

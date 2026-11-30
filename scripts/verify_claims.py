@@ -2577,8 +2577,8 @@ def check_tui_popup_guards_are_real():
         "an overlay that never starts the launcher fails the pty tests",
         [(
             "src/managr/overlay.py",
-            "            if self._handover.pane and tuipopup.spawn_launcher(\n",
-            "            if False and tuipopup.spawn_launcher(\n",
+            "            if self._handover.pane and self._spawn_launcher(self._handover):\n",
+            "            if False and self._spawn_launcher(self._handover):\n",
         )],
         "test_overlay_pty.py",
         "the launcher the overlay starts as it closes",
@@ -2587,8 +2587,8 @@ def check_tui_popup_guards_are_real():
         "a pane opened without the start directory fails the entry tests",
         [(
             "src/managr/tuipopup.py",
-            '        "env": {START_DIR_ENV: cwd},\n',
-            '        "env": {},\n',
+            "    env = {START_DIR_ENV: cwd}\n",
+            "    env = {}\n",
         )],
         "test_entrypoint.py",
         "the start directory passed to the tool's popup",
@@ -2612,6 +2612,96 @@ def check_tui_popup_guards_are_real():
         )],
         "test_entrypoint.py",
         "the key a failing tui waits for",
+    )
+
+
+def check_tui_custom_guards_are_real():
+    """Break what puts a user's [[tui]] entry in the generic popup.
+
+    The entry has to be sent to `tui-custom` (else it takes the in-overlay
+    hand-over), the launcher has to be given its argv (else the generic pane
+    does not know what to run), and the pane has to run it in the start
+    directory with PWD moved.
+    """
+    check_revert(
+        "a user entry with no pane of its own fails the pty tests",
+        [(
+            "src/managr/tuipopup.py",
+            "    return CUSTOM_PANE\n\n\ndef spawn_launcher",
+            '    return ""\n\n\ndef spawn_launcher',
+        )],
+        "test_overlay_pty.py",
+        "the generic pane a user's entry opens in",
+    )
+    check_revert(
+        "a launcher not given the argv fails the pty tests",
+        [(
+            "src/managr/overlay.py",
+            "                handover.title, handover.cwd, argv=handover.argv\n",
+            "                handover.title, handover.cwd\n",
+        )],
+        "test_overlay_pty.py",
+        "the argv handed to the launcher",
+    )
+    check_revert(
+        "a generic pane opened without the argv fails the entry tests",
+        [(
+            "src/managr/tuipopup.py",
+            "        env[ARGV_ENV] = json.dumps(list(argv))\n",
+            "        pass\n",
+        )],
+        "test_entrypoint.py",
+        "the argv passed to the generic popup",
+    )
+    check_revert(
+        "a custom tool whose PWD is left at the plugin root fails the entry tests",
+        [(
+            "bin/managr",
+            "        # yazi starts in $PWD, not getcwd(): see cmd_tui.\n"
+            '        os.environ["PWD"] = cwd\n',
+            "",
+        )],
+        "test_entrypoint.py",
+        "the PWD the custom tool is started with",
+    )
+    check_revert(
+        "a custom tool that does not decode a bad argv fails the entry tests",
+        [(
+            "src/managr/tuipopup.py",
+            "    if not isinstance(argv, list) or not argv or not argv[0]:\n",
+            "    if False:\n",
+        )],
+        "test_entrypoint.py",
+        "the check on the custom pane's argv",
+    )
+
+
+def check_tui_signals_guard_is_real():
+    """Give the program back SIGPIPE and SIGXFSZ, for both entry points.
+
+    CPython ignores both, and an ignored disposition survives exec. The
+    bundled tool and the custom one each reset them before the exec; the
+    test runs a tool that reports "Broken pipe" if it inherits the ignore.
+    """
+    check_revert(
+        "a bundled tool that inherits an ignored SIGPIPE fails the entry tests",
+        [(
+            "bin/managr",
+            'managr: %s is not installed" % args.name)\n    _default_signals()\n',
+            'managr: %s is not installed" % args.name)\n',
+        )],
+        "test_entrypoint.py",
+        "the signal reset before the bundled tool's exec",
+    )
+    check_revert(
+        "a custom tool that inherits an ignored SIGPIPE fails the entry tests",
+        [(
+            "bin/managr",
+            'managr: %s is not installed" % argv[0])\n    _default_signals()\n',
+            'managr: %s is not installed" % argv[0])\n',
+        )],
+        "test_entrypoint.py",
+        "the signal reset before the custom tool's exec",
     )
 
 
@@ -3550,6 +3640,8 @@ def main():
     check_tui_pwd_guard_is_real()
     check_tui_split_guard_is_real()
     check_tui_popup_guards_are_real()
+    check_tui_custom_guards_are_real()
+    check_tui_signals_guard_is_real()
     check_wide_character_guard_is_real()
     check_api_method_guard_is_real()
     check_api_parameter_guard_is_real()

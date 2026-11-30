@@ -8,8 +8,14 @@ once the slot is free. The pane's command runs with the plugin root as its
 working directory, so the directory the tool starts in travels in the
 environment (`plugin.pane.open` takes `env`), not in `cwd`: a `cwd` that
 moved the command's directory would break the relative `bin/managr`.
+
+Any other entry (a user's `[[tui]]`, or a bundled one whose command the user
+changed) opens in the one generic pane, `tui-custom`, titled "Tool": the
+manifest cannot name a pane per user entry. Its argv travels in the
+environment too, JSON-encoded, because `plugin.pane.open` takes no args.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -20,7 +26,12 @@ from . import client as client_mod
 # The tool's name -> its manifest pane id.
 PANES = {"lazygit": "tui-lazygit", "btop": "tui-btop", "yazi": "tui-yazi"}
 
+# The pane every other entry opens in.
+CUSTOM_PANE = "tui-custom"
+
 START_DIR_ENV = "MANAGR_START_DIR"
+# The custom pane's argv, a JSON list of strings.
+ARGV_ENV = "MANAGR_TUI_ARGV"
 
 _BIN = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -30,27 +41,32 @@ _BIN = os.path.join(
 
 
 def pane_for(entry):
-    """The manifest pane that runs this entry, or "".
+    """The manifest pane that runs this entry, or "" when it has no command.
 
-    Only the bundled program unchanged: the pane's command is fixed in the
-    manifest, so an entry whose command the user changed would run the wrong
-    thing there and takes the in-overlay hand-over instead.
+    A bundled program unchanged has its own titled pane. Anything else (a
+    user's entry, or a bundled one whose command was changed: the titled
+    pane's command is fixed in the manifest) runs in the custom pane, with
+    its argv passed along.
     """
-    if entry is None or entry.name not in PANES:
+    if entry is None or not entry.command:
         return ""
-    if tuple(entry.command) != (entry.name,):
-        return ""
-    return PANES[entry.name]
+    if entry.name in PANES and tuple(entry.command) == (entry.name,):
+        return PANES[entry.name]
+    return CUSTOM_PANE
 
 
-def spawn_launcher(name, cwd):
+def spawn_launcher(name, cwd, argv=None):
     """Start the detached process that opens the pane. False when it cannot.
 
     It outlives the overlay on purpose: the overlay has to be gone first.
+    With `argv`, the custom pane runs it; without, `name`'s own pane.
     """
+    command = [sys.executable, _BIN, "launch", name, cwd]
+    if argv is not None:
+        command += ["--argv", json.dumps(list(argv))]
     try:
         subprocess.Popen(
-            [sys.executable, _BIN, "launch", name, cwd],
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -62,18 +78,25 @@ def spawn_launcher(name, cwd):
     return True
 
 
-def open_pane(client, plugin_id, name, cwd, attempts=50, delay=0.1):
+def open_pane(client, plugin_id, name, cwd, attempts=50, delay=0.1, argv=None):
     """Open the tool's pane, waiting for the overlay's popup to close.
 
+    With `argv`, the custom pane, told what to run; without, `name`'s own.
     `ui_busy` means the overlay is still there; any other error is final.
     Returns "" when the pane opened, else why it did not.
     """
+    env = {START_DIR_ENV: cwd}
+    if argv is None:
+        entrypoint = PANES[name]
+    else:
+        entrypoint = CUSTOM_PANE
+        env[ARGV_ENV] = json.dumps(list(argv))
     params = {
         "plugin_id": plugin_id,
-        "entrypoint": PANES[name],
+        "entrypoint": entrypoint,
         "placement": "popup",
         "focus": True,
-        "env": {START_DIR_ENV: cwd},
+        "env": env,
     }
     error = "ui_busy: the popup never freed up"
     for attempt in range(attempts):
@@ -145,3 +168,20 @@ def launch(client, plugin_id, name, cwd, **kwargs):
         report_failure(client, name, error)
         return False
     return True
+
+
+def decode_argv(text):
+    """The custom pane's argv from its JSON, or None when it is not one.
+
+    A non-empty list of strings, nothing else: anything looser would exec
+    whatever a malformed value happened to hold.
+    """
+    try:
+        argv = json.loads(text or "")
+    except ValueError:
+        return None
+    if not isinstance(argv, list) or not argv or not argv[0]:
+        return None
+    if not all(isinstance(arg, str) for arg in argv):
+        return None
+    return argv

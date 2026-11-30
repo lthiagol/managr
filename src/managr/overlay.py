@@ -3526,14 +3526,24 @@ class Overlay:
             self._restore(fd, old)
             self._clear_screen()
         if self._handover is not None:
-            if self._handover.pane and tuipopup.spawn_launcher(
-                self._handover.title, self._handover.cwd
-            ):
+            if self._handover.pane and self._spawn_launcher(self._handover):
                 # The popup slot is free once this process ends; the
                 # launcher is waiting for that.
                 return 0
             return self._hand_over(fd, self._handover)
         return 0
+
+    @staticmethod
+    def _spawn_launcher(handover):
+        """Start the launcher for the handover's pane. False when it cannot.
+
+        The custom pane is told what to run; a bundled pane already knows.
+        """
+        if handover.pane == tuipopup.CUSTOM_PANE:
+            return tuipopup.spawn_launcher(
+                handover.title, handover.cwd, argv=handover.argv
+            )
+        return tuipopup.spawn_launcher(handover.title, handover.cwd)
 
     def _hand_over(self, fd, handover):
         """Replace the overlay with the program. It does not come back.

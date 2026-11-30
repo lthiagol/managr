@@ -835,14 +835,15 @@ class TestTuiRun(unittest.TestCase):
             overlay.handle(overlay_mod.Key("char", key))
             self.assertEqual(overlay._handover.pane, "tui-%s" % name, key)
 
-    def test_a_changed_command_takes_the_hand_over_not_the_pane(self):
-        # The pane's command is fixed in the manifest: it would run the
+    def test_a_changed_command_takes_the_generic_pane_not_the_titled_one(self):
+        # The titled pane's command is fixed in the manifest: it would run the
         # bundled program, not the one the user asked for.
         with open(os.path.join(self.dir, "layers.toml"), "w", encoding="utf-8") as handle:
             handle.write('[[tui]]\nkey = "l"\ncommand = ["lazygit", "--debug"]\n')
         overlay, _ = self._overlay()
         overlay.handle(overlay_mod.Key("char", "l"))
-        self.assertEqual(overlay._handover.pane, "")
+        self.assertEqual(overlay._handover.pane, "tui-custom")
+        self.assertEqual(overlay._handover.argv, ("lazygit", "--debug"))
 
     def test_the_program_runs_in_the_panes_directory(self):
         overlay, _ = self._overlay()

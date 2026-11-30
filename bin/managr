@@ -6,6 +6,7 @@ Subcommands:
     open       open the overlay in a popup (this is what the action runs)
     overlay    run the overlay (this is what the popup runs)
     tui NAME   run lazygit, btop or yazi (what that tool's popup runs)
+    tui-custom run the argv in MANAGR_TUI_ARGV (the generic "Tool" popup)
     launch NAME DIR  open that tool's popup once the overlay has closed
     tree       print the layer tree as text
     explain    print the action -> executor mapping and what is not reachable
@@ -117,6 +118,22 @@ def _fail_and_wait(message):
     return 1
 
 
+def _default_signals():
+    """Put SIGPIPE and SIGXFSZ back to the default for the program to exec.
+
+    CPython ignores both, and an ignored disposition survives exec: the
+    program would report EPIPE instead of dying quietly (`git log | head`).
+    The overlay's hand-over does the same.
+    """
+    import signal
+
+    for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+        try:
+            signal.signal(signum, signal.SIG_DFL)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def cmd_tui(args):
     """Run a bundled TUI in the directory the overlay was started from."""
     import shutil
@@ -127,6 +144,7 @@ def cmd_tui(args):
     program = shutil.which(args.name)
     if program is None:
         return _fail_and_wait("managr: %s is not installed" % args.name)
+    _default_signals()
     try:
         os.chdir(cwd)
         # yazi starts in $PWD, not in getcwd(), and chdir() leaves PWD at the
@@ -138,11 +156,46 @@ def cmd_tui(args):
         return _fail_and_wait("managr: could not start %s: %s" % (args.name, exc))
 
 
+def cmd_tui_custom(args):
+    """Run a user's TUI entry, in the generic popup, in the start directory.
+
+    The argv arrives in the environment: the pane's command is fixed in the
+    manifest and `plugin.pane.open` takes env, not args.
+    """
+    import shutil
+
+    argv = tuipopup.decode_argv(os.environ.get(tuipopup.ARGV_ENV, ""))
+    if argv is None:
+        return _fail_and_wait("managr: no command for this tool")
+    cwd = os.environ.get(tuipopup.START_DIR_ENV, "")
+    if not cwd or not os.path.isdir(cwd):
+        return _fail_and_wait("managr: no start directory for %s" % argv[0])
+    if shutil.which(argv[0]) is None:
+        return _fail_and_wait("managr: %s is not installed" % argv[0])
+    _default_signals()
+    try:
+        os.chdir(cwd)
+        # yazi starts in $PWD, not getcwd(): see cmd_tui.
+        os.environ["PWD"] = cwd
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        return _fail_and_wait("managr: could not start %s: %s" % (argv[0], exc))
+
+
 def cmd_launch(args):
     """Open a TUI's popup. Detached from the overlay, which has to close first."""
+    argv = None
+    if args.argv is not None:
+        argv = tuipopup.decode_argv(args.argv)
+        if argv is None:
+            print("managr: --argv is not a JSON list of strings", file=sys.stderr)
+            return 2
+    elif args.name not in tuipopup.PANES:
+        print("managr: %s has no pane of its own; pass --argv" % args.name, file=sys.stderr)
+        return 2
     client = client_mod.HerdrClient()
     try:
-        return 0 if tuipopup.launch(client, PLUGIN_ID, args.name, args.dir) else 1
+        return 0 if tuipopup.launch(client, PLUGIN_ID, args.name, args.dir, argv=argv) else 1
     finally:
         client.close()
 
@@ -252,8 +305,10 @@ def main(argv=None):
     tui = sub.add_parser("tui", help="run a bundled TUI in its popup")
     tui.add_argument("name", choices=sorted(tuipopup.PANES))
     launch = sub.add_parser("launch", help="open a TUI's popup")
-    launch.add_argument("name", choices=sorted(tuipopup.PANES))
+    sub.add_parser("tui-custom", help="run a user's TUI in the generic popup")
+    launch.add_argument("name")
     launch.add_argument("dir")
+    launch.add_argument("--argv", help="JSON list: run it in the generic popup")
     sub.add_parser("tree", help="print the layer tree")
     sub.add_parser("explain", help="print the action mapping")
 
@@ -262,6 +317,7 @@ def main(argv=None):
         "open": cmd_open,
         "overlay": cmd_overlay,
         "tui": cmd_tui,
+        "tui-custom": cmd_tui_custom,
         "launch": cmd_launch,
         "tree": cmd_tree,
         "explain": cmd_explain,
