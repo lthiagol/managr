@@ -194,37 +194,41 @@ class TestTuiPanes(unittest.TestCase):
 
     def test_the_tool_sees_the_start_directory_in_pwd(self):
         # yazi opens in $PWD, not in getcwd(), and the pane runs from the
-        # plugin root, so PWD has to be moved along with the directory. A
-        # Python stub, not sh: a shell rewrites a PWD it finds wrong, and
-        # would hide the bug.
+        # plugin root, so PWD has to be moved along with the directory. lazygit
+        # reads getcwd(), and btop may read either, so every bundled tool is
+        # held to the same claim. A Python stub, not sh: a shell rewrites a
+        # PWD it finds wrong, and would hide the bug.
         import json
         import shutil
         import tempfile
+        from managr import tuipopup
 
-        base = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, base, True)
-        bindir = os.path.join(base, "bin")
-        start = os.path.join(base, "project")
-        os.mkdir(bindir)
-        os.mkdir(start)
-        fake = os.path.join(bindir, "yazi")
-        with open(fake, "w", encoding="utf-8") as handle:
-            handle.write(
-                "#!%s\nimport json, os\n"
-                "json.dump({'pwd': os.environ.get('PWD'), 'cwd': os.getcwd()}, "
-                "open(%r, 'w'))\n" % (sys.executable, os.path.join(base, "seen.json"))
-            )
-        os.chmod(fake, 0o755)
-        result = self._tui(
-            "yazi",
-            {"MANAGR_START_DIR": start, "PWD": ROOT},
-            bindir + os.pathsep + os.environ["PATH"],
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        with open(os.path.join(base, "seen.json"), encoding="utf-8") as handle:
-            seen = json.load(handle)
-        self.assertEqual(seen["pwd"], start)
-        self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(start))
+        for name in sorted(tuipopup.PANES):
+            with self.subTest(tool=name):
+                base = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, base, True)
+                bindir = os.path.join(base, "bin")
+                start = os.path.join(base, "project")
+                os.mkdir(bindir)
+                os.mkdir(start)
+                fake = os.path.join(bindir, name)
+                with open(fake, "w", encoding="utf-8") as handle:
+                    handle.write(
+                        "#!%s\nimport json, os\n"
+                        "json.dump({'pwd': os.environ.get('PWD'), 'cwd': os.getcwd()}, "
+                        "open(%r, 'w'))\n" % (sys.executable, os.path.join(base, "seen.json"))
+                    )
+                os.chmod(fake, 0o755)
+                result = self._tui(
+                    name,
+                    {"MANAGR_START_DIR": start, "PWD": ROOT},
+                    bindir + os.pathsep + os.environ["PATH"],
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with open(os.path.join(base, "seen.json"), encoding="utf-8") as handle:
+                    seen = json.load(handle)
+                self.assertEqual(seen["pwd"], start)
+                self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(start))
 
     def test_a_missing_tool_says_so_and_exits_1(self):
         import tempfile
