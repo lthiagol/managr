@@ -82,7 +82,15 @@ src/managr/
   apicheck.py       the action map, measured against the live schema
   tree.py           the layer tree, merged from bundled + user files
   table.py          the layout engine: measured columns, anti-wrap
-  overlay.py        the modal TUI: the render path and the row composers
+  overlay.py        the modal TUI: the Overlay class, its keys and run loop;
+                    its methods are split across the mixins below
+  keyread.py        raw bytes to keys: Key, decode, KeyReader
+  screen.py         the frame and layout constants, small shared helpers
+  render.py         the render path: layout, body, root sections, item rows
+  rows.py           the row composers: _fit_row, _navigatr_line, _agent_line
+  chrome.py         borders, breadcrumb, context lines, footers
+  navview.py        the navigatrs in the overlay: folds, cursor, rearranging
+  layerview.py      filter, scrolling, input, the custom and config layers
   navigatr.py       the two navigatrs: the places tree, the agents list,
                     the folds, and the moves
   custom.py         the user's commands and other plugins' actions
@@ -100,7 +108,7 @@ tests/              support.py (the shared pty driver and harness) and the
                     test_*.py suites, including a real-pty run
 ```
 
-How a row is drawn (`_fit_row`, `_navigatr_line`, `_agent_line`) is in
+How a row is drawn (`_fit_row`, `_navigatr_line`, `_agent_line`, in `rows.py`) is in
 [design](docs/design.md#how-a-row-is-drawn).
 
 ---
@@ -285,7 +293,7 @@ executor for something Herdr owns. When Herdr grows a method, see
 
 **Never trust a zero-sized terminal.** `os.get_terminal_size` reports zero rows
 on a pty with no window size, and a negative row budget renders an empty
-overlay. The fallback in `overlay._size` is load-bearing.
+overlay. The fallback in `render._size` (the overlay's size) is load-bearing.
 
 **Every guard must be behavioural.** Break the code and confirm something
 fails; do not grep the source for a string.

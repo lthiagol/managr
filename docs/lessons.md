@@ -16,7 +16,7 @@ Contents: [terminal and rendering](#terminal-and-rendering) ·
 
 **Raw mode turns off ONLCR.** `cfmakeraw` clears `OPOST`, so a bare `"\n"`
 no longer returns to column 0 and the overlay drew a diagonal staircase. The
-fix is an explicit `"\r\n"` (`overlay.NL`), not `tty.setcbreak`, which works
+fix is an explicit `"\r\n"` (`screen.NL`), not `tty.setcbreak`, which works
 only while Herdr's popup pty happens to leave OPOST on. The pty test asserts
 there is no bare newline.
 
@@ -45,7 +45,7 @@ called the frame perfect. [design](design.md#scroll-and-filter)
 **A colour that is opened has to be closed.** The cursor row of the tree was
 drawn in the accent and bold without closing the run, so the markers, glyph and
 name of that row all took the accent. Every cell that opens a colour closes it
-(`overlay._paint`). [design](design.md#the-look-and-the-palette)
+(`rows._paint`). [design](design.md#the-look-and-the-palette)
 
 **A band is a background, and a reset closes a background.** The row under
 the cursor is on a band of the accent; the reset that closed its first part
@@ -97,7 +97,7 @@ left a row ending in "..." with no status. The row is measured first.
 
 **A read can hold several keys, or half of one.** `os.read` returns whatever
 is available, so `b"pv"` arrived as one chunk, decoded as one unknown key, and
-both keystrokes vanished. `overlay.KeyReader` keeps a pending buffer, decodes
+both keystrokes vanished. `keyread.KeyReader` keeps a pending buffer, decodes
 one key at a time with an incremental UTF-8 decoder (a character split across
 two reads survives) and waits briefly after a lone ESC.
 
@@ -108,7 +108,7 @@ through the buffer is a key too.
 
 **A CSI sequence ends on a final byte, not on any byte.** Accepting any byte in
 0x40-0x7E ended ESC "[" "x" as one unknown sequence and swallowed the "x". The
-final byte has to be one a terminal sends (`overlay.CSI_FINALS`); otherwise the
+final byte has to be one a terminal sends (`keyread.CSI_FINALS`); otherwise the
 "[" was typed, and the Escape is given back.
 
 **A signal handler must not block, and must not write.** `tcsetattr(TCSADRAIN)`

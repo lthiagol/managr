@@ -443,7 +443,7 @@ def check_crlf_guard_is_real():
     """Revert NL to a bare newline and confirm the staircase test catches it."""
     check_revert(
         "reverting CRLF fails the pty tests",
-        [("src/managr/overlay.py", 'NL = "\\r\\n"', 'NL = "\\n"')],
+        [("src/managr/screen.py", 'NL = "\\r\\n"', 'NL = "\\n"')],
         "test_overlay_pty.py",
         "the CRLF",
     )
@@ -454,7 +454,7 @@ def check_keep_guard_is_real():
     check_revert(
         "reverting the keep fix fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "if outcome.close or not (outcome.keep_open or item.keep):",
             "if outcome.close or not outcome.keep_open:",
         )],
@@ -465,11 +465,12 @@ def check_keep_guard_is_real():
 
 def check_keyreader_guard_is_real():
     """Put the naive reader back and confirm the decoding tests catch it."""
-    path = os.path.join("src", "managr", "overlay.py")
+    path = os.path.join("src", "managr", "keyread.py")
     with open(os.path.join(ROOT, path), "r", encoding="utf-8") as handle:
         text = handle.read()
+    # KeyReader is the last thing in keyread.py.
     start = text.index("class KeyReader:")
-    end = text.index("class Overlay:")
+    end = len(text)
     check_revert(
         "reverting the key reader fails the layer tests",
         [(path, text[start:end], NAIVE_READER)],
@@ -533,7 +534,7 @@ def check_dirty_decoder_guard_is_real():
     check_revert(
         "a dirty decoder after a control key fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/keyread.py",
             "                # A control key interrupts a half-decoded character. The\n"
             "                # decoder still holds the bytes of it, and the *next*\n"
             "                # keystroke would decode to garbage and be dropped.\n"
@@ -550,7 +551,7 @@ def check_swallowed_escape_guard_is_real():
     check_revert(
         "a swallowed escape fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/keyread.py",
             "            if byte == ESC_BYTES:\n"
             "                # An escape sequence part-way through the buffer, behind a\n"
             "                # half-decoded character. The character is garbage now; drop\n"
@@ -569,7 +570,7 @@ def check_csi_final_guard_is_real():
     check_revert(
         "a loose CSI final byte fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/keyread.py",
             "        if byte in CSI_FINALS or byte == b\"~\":\n"
             "            return index\n"
             "        # A byte that cannot end a sequence: this is not a CSI sequence at\n"
@@ -632,7 +633,7 @@ def check_duplicate_keys_guard_is_real():
     check_revert(
         "not reporting duplicate keys fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "            if item.key in lookup:\n"
             "                duplicates.append(item.key)\n"
             "                continue\n",
@@ -787,7 +788,7 @@ def check_anti_wrap_guard_is_real():
     check_revert(
         "removing the anti-wrap cap fails the pty tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "width = max(1, columns - 1)",
             "width = columns",
         )],
@@ -845,7 +846,7 @@ def check_note_priority_guard_is_real():
     check_revert(
         "dropping the chord before the note fails the layout tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/screen.py",
             "    table.Column(name=\"chord\", optional=True, priority=1, min_width=1),\n"
             "    table.Column(name=\"note\", optional=True, priority=0, min_width=1),\n",
             "    table.Column(name=\"chord\", optional=True, priority=0, min_width=1),\n"
@@ -866,7 +867,7 @@ def check_input_budget_guard_is_real():
     check_revert(
         "a prompt and a buffer truncated separately fail the layout tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        prompt = truncate(self.input_prompt, max(1, width // 2))\n"
             "        room = width - table.visible_width(prompt) - 1\n"
             "        buffer = truncate(self.input_buffer, max(0, room))\n"
@@ -875,7 +876,7 @@ def check_input_budget_guard_is_real():
             "        buffer = truncate(self.input_buffer, width)\n"
             "        return prompt, \" \", buffer\n",
         ), (
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "self._line(\"enter to confirm · esc to cancel\", self.palette.hint, inner)",
             "self.palette.hint + \"enter to confirm · esc to cancel\" + self.palette.reset",
         )],
@@ -957,7 +958,7 @@ def check_frame_budget_guard_is_real():
     check_revert(
         "a frame outside the anti-wrap budget fails the pty tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        inner = width - 2 if frame else width",
             "        inner = width",
         )],
@@ -1079,7 +1080,7 @@ def check_scroll_guard_is_real():
     check_revert(
         "an overlay that does not scroll fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/keyread.py",
             SCROLL_KEYS,
             SCROLL_KEYS_OFF,
         )],
@@ -1093,7 +1094,7 @@ def check_scroll_clamp_guard_is_real():
     check_revert(
         "a window that scrolls past the end fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        self.scroll = max(0, min(start + delta, limit))",
             "        self.scroll = start + delta",
         )],
@@ -1111,7 +1112,7 @@ def check_row_budget_guard_is_real():
     check_revert(
         "a magic row budget fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        used = chrome_rows + (FRAME_ROWS if frame else PLAIN_ROWS)\n"
             "        used += self._detail_rows(rows)\n"
             "        return max(0, rows - used)",
@@ -1130,7 +1131,7 @@ def check_row_budget_overflow_guard_is_real():
     check_revert(
         "rows drawn over the bottom border fail the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        used = chrome_rows + (FRAME_ROWS if frame else PLAIN_ROWS)\n"
             "        used += self._detail_rows(rows)\n"
             "        return max(0, rows - used)",
@@ -1154,7 +1155,7 @@ def check_frame_height_guard_is_real():
     check_revert(
         "a frame that is one row too tall fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        used = chrome_rows + (FRAME_ROWS if frame else PLAIN_ROWS)\n"
             "        used += self._detail_rows(rows)\n"
             "        return max(0, rows - used)",
@@ -1176,7 +1177,7 @@ def check_frame_height_pty_guard_is_real():
     check_revert(
         "a frame that is one row too tall fails the pty tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        used = chrome_rows + (FRAME_ROWS if frame else PLAIN_ROWS)\n"
             "        used += self._detail_rows(rows)\n"
             "        return max(0, rows - used)",
@@ -1194,7 +1195,7 @@ def check_position_guard_is_real():
     check_revert(
         "a frame that does not say where we are fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        if not self._view_total or self._view_total <= self._view_budget:\n"
             "            return \"\"",
             "        return \"\"",
@@ -1209,7 +1210,7 @@ def check_position_budget_guard_is_real():
     check_revert(
         "a position that widens the border fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        fill = max(1, inner - lead_width - badge_width - spacer)\n",
             "        fill = max(1, inner - lead_width)\n",
         )],
@@ -1227,7 +1228,7 @@ def check_root_border_guard_is_real():
     check_revert(
         "a root border that names managr fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        parts = []\n"
             "        if self.navigatr is not None:\n"
             "            parts.append(AGENTS_TITLE",
@@ -1249,7 +1250,7 @@ def check_empty_border_guard_is_real():
     check_revert(
         "a border with no text and a gap around it fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        lead = [hint, FRAME_HORIZONTAL, reset, \" \", shown, \" \"] if shown else []\n"
             "        lead_width = table.visible_width(shown) + 3 if shown else 0\n",
             "        lead = [hint, FRAME_HORIZONTAL, reset, \" \", shown, \" \"]\n"
@@ -1269,7 +1270,7 @@ def check_arrow_keys_guard_is_real():
     check_revert(
         "an arrow key that runs an action fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        move = self._move_cursor if self.navigatr is not None else self._scroll\n",
             "        if key.name in (\"up\", \"down\"):\n"
             "            self.handle(Key(\"char\", \"j\"))\n"
@@ -1286,7 +1287,7 @@ def check_filter_guard_is_real():
     check_revert(
         "a filter that hides nothing fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             FILTER_NARROWS,
             "        return list(layer.items)",
         )],
@@ -1318,7 +1319,7 @@ def check_group_heading_guard_is_real():
     check_revert(
         "a heading with no rows under it fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "            matched = [item for item in group if self._matches(item, query)]\n"
             "            if not matched:\n"
             "                continue",
@@ -1338,7 +1339,7 @@ def check_group_heading_once_guard_is_real():
     check_revert(
         "a heading shown once per row fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "            if heading is not None:\n"
             "                kept.append(heading)\n"
             "            kept.extend(matched)",
@@ -1361,7 +1362,7 @@ def check_detail_budget_guard_is_real():
     check_revert(
         "a detail region drawn where the budget left it no room fails the navigatr tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        if self._detail_rows(rows) == 0:\n"
             "            return []\n",
             "",
@@ -1380,7 +1381,7 @@ def check_input_cursor_guard_is_real():
     check_revert(
         "a cursor put past the typed text fails the input state tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "            prompt, separator, buffer = self._input_line(inner)\n"
             "            return prompt + separator + buffer\n",
             "            prompt, separator, buffer = self._input_line(inner)\n"
@@ -1400,7 +1401,7 @@ def check_input_badge_guard_is_real():
     check_revert(
         "a stale position in the input state fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "            self._view_total = 0\n"
             "            self._view_budget = 0\n"
             "            self._view_first = 0\n"
@@ -1421,7 +1422,7 @@ def check_filter_scroll_guard_is_real():
     check_revert(
         "a filter that swallows the scroll keys fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        # The scroll keys, before the query: they move the window over the\n"
             "        # rows the query matches.\n"
             "        if self._scroll_by_key(key):\n"
@@ -1463,14 +1464,14 @@ def check_footer_hint_guard_is_real():
         "a footer that lies about escape fails the layer tests",
         [
             (
-                "src/managr/overlay.py",
+                "src/managr/chrome.py",
                 "        elif self.filter_query:\n"
                 "            options = [[\"esc clear filter\", \"⌫ up\"], [\"esc clear filter\"]]\n",
                 "        elif self.filter_query:\n"
                 "            options = [[\"esc close\", \"⌫ up\"]]\n",
             ),
             (
-                "src/managr/overlay.py",
+                "src/managr/chrome.py",
                 "            if self.filter_query:\n"
                 "                options = [[\"esc clear filter\", reference], [\"esc clear filter\"]]\n",
                 "            if self.filter_query:\n"
@@ -1487,7 +1488,7 @@ def check_filter_reset_guard_is_real():
     check_revert(
         "a filter that follows the user into the next layer fails the tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        self.scroll = 0\n"
             "        self.filtering = False\n"
             "        self.filter_draft = \"\"\n"
@@ -1525,7 +1526,7 @@ def check_scroll_pty_guard_is_real():
     check_revert(
         "an overlay that does not scroll fails the pty tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/keyread.py",
             SCROLL_KEYS,
             SCROLL_KEYS_OFF,
         )],
@@ -1539,7 +1540,7 @@ def check_filter_pty_guard_is_real():
     check_revert(
         "a filter that hides nothing fails the pty tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             FILTER_NARROWS,
             "        return list(layer.items)",
         )],
@@ -1671,7 +1672,7 @@ def check_navigatr_cursor_guard_is_real():
     check_revert(
         'a cursor that leaves the list fails the layer tests',
         [
-            ('src/managr/overlay.py', '            max(0, min(self.navigatr.cursor, len(visible) - 1)) if visible else 0\n', '            self.navigatr.cursor\n'),
+            ('src/managr/navview.py', '            max(0, min(self.navigatr.cursor, len(visible) - 1)) if visible else 0\n', '            self.navigatr.cursor\n'),
         ],
         'test_layers.py',
         "the cursor's clamp",
@@ -1723,7 +1724,7 @@ def check_navigatr_row_guard_is_real():
     check_revert(
         'a tree whose names do not march with the depth fails the layer tests',
         [
-            ('src/managr/overlay.py', '            "  " * self._display_depth(row),\n', '            "",\n'),
+            ('src/managr/rows.py', '            "  " * self._display_depth(row),\n', '            "",\n'),
         ],
         'test_layers.py',
         'the indentation of the tree',
@@ -1735,7 +1736,7 @@ def check_navigatr_status_guard_is_real():
     check_revert(
         'a state word that is not padded into a column fails the layer tests',
         [
-            ('src/managr/overlay.py', '(" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)', '(" %s" % category, 2, False, colour, True)'),
+            ('src/managr/rows.py', '(" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)', '(" %s" % category, 2, False, colour, True)'),
         ],
         'test_layers.py',
         'the state column',
@@ -1789,7 +1790,7 @@ def check_navigatr_filter_guard_is_real():
     check_revert(
         "a filter that hides nothing in the navigatr fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             "        rows = self._folded_rows(self.navigatr.rows)\n"
             "        keep = [query in row.search.lower() for row in rows]\n",
             "        rows = list(self._folded_rows(self.navigatr.rows))\n"
@@ -1827,7 +1828,7 @@ def check_navigatr_every_render_guard_is_real():
     check_revert(
         "a session fetched on every render fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "    def render(self):\n"
             "        rows, inner, frame = self._layout()\n",
             "    def render(self):\n"
@@ -1845,7 +1846,7 @@ def check_navigatr_band_guard_is_real():
     check_revert(
         'a cursor row with no band fails the layer tests',
         [
-            ('src/managr/overlay.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return table.truncate(line, room)\n'),
+            ('src/managr/rows.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return table.truncate(line, room)\n'),
         ],
         'test_layers.py',
         'the band under the cursor row',
@@ -1876,7 +1877,7 @@ def check_navigatr_current_marker_guard_is_real():
     check_revert(
         'a current row that is not marked fails the layer tests',
         [
-            ('src/managr/overlay.py', '        if here:\n            return self._here_colour()\n', ''),
+            ('src/managr/rows.py', '        if here:\n            return self._here_colour()\n', ''),
         ],
         'test_layers.py',
         'the colour of the row the session is on',
@@ -1888,7 +1889,7 @@ def check_navigatr_band_background_guard_is_real():
     check_revert(
         'a band that ends inside the cursor row fails the layer tests',
         [
-            ('src/managr/overlay.py', '                glyph, self._row_colour(self.palette.hint, on_band), close\n', '                glyph, self._row_colour(self.palette.hint, on_band)\n'),
+            ('src/managr/rows.py', '                glyph, self._row_colour(self.palette.hint, on_band), close\n', '                glyph, self._row_colour(self.palette.hint, on_band)\n'),
         ],
         'test_layers.py',
         'the band under the cursor row',
@@ -1900,7 +1901,7 @@ def check_agents_band_background_guard_is_real():
     check_revert(
         'a band that ends inside the cursor row of the agents list fails the layer tests',
         [
-            ('src/managr/overlay.py', '            self._paint(part[0], part[3], close) for part in kept if part[2]\n', '            self._paint(part[0], part[3]) for part in kept if part[2]\n'),
+            ('src/managr/rows.py', '            self._paint(part[0], part[3], close) for part in kept if part[2]\n', '            self._paint(part[0], part[3]) for part in kept if part[2]\n'),
         ],
         'test_layers.py',
         'the band under the cursor row of the agents list',
@@ -1912,7 +1913,7 @@ def check_navigatr_cut_band_guard_is_real():
     check_revert(
         'a band that ends at the cut of a row fails the layer tests',
         [
-            ('src/managr/overlay.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return self._band(table.truncate(line, room), width, on_band)\n'),
+            ('src/managr/rows.py', '        return self._band(\n            table.truncate(line, room, close=not on_band), width, on_band\n        )\n', '        return self._band(table.truncate(line, room), width, on_band)\n'),
         ],
         'test_layers.py',
         'the band under the cursor row',
@@ -1924,7 +1925,7 @@ def check_session_data_colour_guard_is_real():
     check_revert(
         "a colour in the session's own data fails the layer tests",
         [
-            ('src/managr/overlay.py', '                        "  %s" % self._plain_text(row.desc),\n', '                        "  %s" % row.desc,\n'),
+            ('src/managr/rows.py', '                        "  %s" % self._plain_text(row.desc),\n', '                        "  %s" % row.desc,\n'),
         ],
         'test_layers.py',
         'a colour in the description',
@@ -1941,11 +1942,11 @@ def check_session_data_path_guard_is_real():
     check_revert(
         "a colour in the path of the detail region fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "self._line(row.path, self.palette.hint, inner, outside=True)",
             "self._line(row.path, self.palette.hint, inner)",
         ), (
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "self._line(row.cwd, self.palette.chord, inner, outside=True)",
             "self._line(row.cwd, self.palette.chord, inner)",
         )],
@@ -1965,7 +1966,7 @@ def check_cursor_hidden_guard_is_real():
     check_revert(
         "a cursor parked under the frame fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        self.out.write(SHOW_CURSOR if typing else HIDE_CURSOR)",
             "        pass",
         )],
@@ -1985,7 +1986,7 @@ def check_agents_number_slot_guard_is_real():
     check_revert(
         "a status column that moves after the ninth agent fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             '        number_slot = self._paint(\n'
             '            "%s " % number if number else "  ",\n'
             "            self._row_colour(self.palette.chord, on_band),\n"
@@ -2013,7 +2014,7 @@ def check_cursor_placed_guard_is_real():
     check_revert(
         "a cursor that is shown but not placed fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        if typing:\n"
             "            # The cursor belongs on the line the user is typing on, not\n"
             "            # under the frame.\n"
@@ -2037,7 +2038,7 @@ def check_agents_data_colour_guard_is_real():
     check_revert(
         "a colour in the agents list fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             "        label = self._plain_text(row.label)\n"
             "        # The description is where the agent is:",
             "        label = str(row.label)\n"
@@ -2053,7 +2054,7 @@ def check_tab_heading_guard_is_real():
     check_revert(
         'a lone tab that is drawn fails the layer tests',
         [
-            ('src/managr/overlay.py', '            if hide_lone and self._hides_tab(row):\n                continue\n', ''),
+            ('src/managr/navview.py', '            if hide_lone and self._hides_tab(row):\n                continue\n', ''),
         ],
         'test_layers.py',
         'the hidden lone tab',
@@ -2072,7 +2073,7 @@ def check_navigatr_tier_colour_guard_is_real():
     check_revert(
         "a tree whose tiers are all in the same colour fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             "        if row.kind == navigatr_mod.WORKSPACE:\n"
             "            # A space is a section: the loudest thing on its own branch.\n"
             "            return self.palette.accent + self.palette.bold\n",
@@ -2093,7 +2094,7 @@ def check_navigatr_filter_structure_guard_is_real():
     check_revert(
         "a filter that drops the headings fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             "            for index in range(len(rows) - 1, -1, -1):\n"
             "                parent = self._navigatr_parent(rows, index)\n"
             "                if parent >= 0 and keep[index]:\n"
@@ -2116,7 +2117,7 @@ def check_navigatr_number_slot_guard_is_real():
     check_revert(
         "a space without a number in it fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             '        number_slot = self._paint(\n'
             '            "%s " % number if number else "  ",\n'
             "            self._row_colour(self.palette.chord, on_band),\n"
@@ -2142,7 +2143,7 @@ def check_navigatr_escape_guard_is_real():
     check_revert(
         "an escape that ignores the filter fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             '        if key.name == "esc":\n'
             "            if self.filter_query:\n"
             "                self._clear_filter()\n"
@@ -2238,7 +2239,7 @@ def check_navigatr_status_drop_guard_is_real():
     check_revert(
         'a state dropped for the tail of a title fails the layer tests',
         [
-            ('src/managr/overlay.py', 'self._fit_row(prefix, label, parts, room, floor=TREE_LABEL_FLOOR)', 'self._fit_row(prefix, label, parts, room)'),
+            ('src/managr/rows.py', 'self._fit_row(prefix, label, parts, room, floor=TREE_LABEL_FLOOR)', 'self._fit_row(prefix, label, parts, room)'),
         ],
         'test_layers.py',
         'the label floor',
@@ -2256,7 +2257,7 @@ def check_navigatr_numbered_spaces_guard_is_real():
     check_revert(
         "the spaces are not numbered fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             '        number_slot = self._paint(\n'
             '            "%s " % number if number else "  ",\n',
             '        number_slot = self._paint(\n'
@@ -2268,7 +2269,7 @@ def check_navigatr_numbered_spaces_guard_is_real():
     check_revert(
         "a number does not move the cursor fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             '            if key.char in "123456789":\n',
             '            if False:\n',
         )],
@@ -2286,7 +2287,7 @@ def check_navigatr_label_colour_guard_is_real():
     check_revert(
         "a colour in a pane title fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             "        label = self._plain_text(row.label)\n",
             "        label = str(row.label)\n",
         )],
@@ -2383,7 +2384,7 @@ def check_navigatr_number_order_guard_is_real():
     check_revert(
         "a row that cuts its label instead of giving up the parts fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             "        while kept and measure() > width:\n"
             "            # The part with the highest priority is the one that goes.\n"
             "            worst = max(kept, key=lambda part: part[1])\n"
@@ -2406,7 +2407,7 @@ def check_agents_location_order_guard_is_real():
     check_revert(
         "an agent row that keeps its location too long fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             "            parts.append(\n"
             "                (\n"
             '                    "%s " % category.ljust(STATUS_WORD_WIDTH),\n'
@@ -2416,7 +2417,7 @@ def check_agents_location_order_guard_is_real():
             '                    "%s " % category.ljust(STATUS_WORD_WIDTH),\n'
             "                    2,\n",
         ), (
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             "            parts.append(\n"
             "                (\n"
             "                    desc,\n"
@@ -2441,7 +2442,7 @@ def check_agents_flat_drawing_guard_is_real():
     check_revert(
         "an agents row with a kind glyph and a branch marker fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/rows.py",
             '        prefix = "%s%s" % (ROW_INDENT, number_slot)\n',
             '        prefix = "%s%s%s %s " % (\n'
             "            ROW_INDENT,\n"
@@ -2480,7 +2481,7 @@ def check_navigatr_status_separator_guard_is_real():
     check_revert(
         'a status with no glyph and no word fails the layer tests',
         [
-            ('src/managr/overlay.py', '                parts.append(\n                    (" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)\n                )\n', ''),
+            ('src/managr/rows.py', '                parts.append(\n                    (" %s" % category.ljust(STATUS_WORD_WIDTH), 2, False, colour, True)\n                )\n', ''),
         ],
         'test_layers.py',
         'the state word',
@@ -2492,7 +2493,7 @@ def check_navigatr_description_column_guard_is_real():
     check_revert(
         'an agent drawn after its name instead of in the column fails the layer tests',
         [
-            ('src/managr/overlay.py', '                        self._row_colour(self.palette.hint, on_band),\n                        True,\n', '                        self._row_colour(self.palette.hint, on_band),\n                        False,\n'),
+            ('src/managr/rows.py', '                        self._row_colour(self.palette.hint, on_band),\n                        True,\n', '                        self._row_colour(self.palette.hint, on_band),\n                        False,\n'),
         ],
         'test_layers.py',
         'the agent column of the places tree',
@@ -2509,7 +2510,7 @@ def check_overlay_context_refresh_guard_is_real():
     check_revert(
         "a context that is not re-read fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        self.context.refresh()\n",
             "        pass\n",
         )],
@@ -2561,7 +2562,7 @@ def check_navigatr_description_guard_is_real():
     check_revert(
         'a space whose counts are nowhere fails the layer tests',
         [
-            ('src/managr/overlay.py', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB) and row.desc:\n', '        elif False:\n'),
+            ('src/managr/render.py', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB) and row.desc:\n', '        elif False:\n'),
         ],
         'test_layers.py',
         'the counts in the detail region',
@@ -2692,7 +2693,7 @@ def check_agents_numbering_guard_is_real():
     check_revert(
         "an agents list that is not numbered fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/navview.py",
             "        agents = self._is_agents()\n",
             "        agents = False\n",
         )],
@@ -3057,7 +3058,7 @@ def check_custom_layer_guard_is_real():
     check_revert(
         "a custom layer that is not filled fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        self._reset_view()\n"
             "        if layer_id == custom_mod.LAYER_ID:\n"
             "            self._open_custom()\n",
@@ -3077,7 +3078,7 @@ def check_custom_fetch_guard_is_real():
     check_revert(
         "a plugin list fetched on every render fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        items = self._visible_items(layer)\n"
             "        lines = self._layer_chrome(layer, inner, items)\n",
             "        items = self._visible_items(layer)\n"
@@ -3219,7 +3220,7 @@ def check_custom_scroll_budget_guard_is_real():
     check_revert(
         "a scroll budget that ignores the custom layer's lines fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        chrome = self._layer_chrome(layer, inner, items)\n"
             "        body = self._layer_rows(layer, inner, items)\n"
             "        return body, self._budget(rows, len(chrome), frame)\n",
@@ -3295,7 +3296,7 @@ def check_key_overflow_guard_is_real():
     check_revert(
         "a silent key overflow fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        if self.custom_unkeyed:\n",
             "        if False:\n",
         )],
@@ -3314,7 +3315,7 @@ def check_overflow_width_guard_is_real():
     check_revert(
         "an overflow line that is too wide fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "                self._line(\n"
             "                    \"%d %s have no key: they cannot be run from here\"\n"
             "                    % (\n"
@@ -3360,7 +3361,7 @@ def check_custom_items_guard_is_real():
     check_revert(
         "a custom layer that drops the user's items fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        custom_rows = list(self.custom_base_items) + [\n",
             "        custom_rows = [\n",
         )],
@@ -3411,7 +3412,7 @@ def check_fold_toggle_key_guard_is_real():
     check_revert(
         'a space key that does not fold fails the layer tests',
         [
-            ('src/managr/overlay.py', 'FOLD_KEYS = {" ": "toggle", "x": "all", "h": "left", "l": "right"}', 'FOLD_KEYS = {"x": "all", "h": "left", "l": "right"}'),
+            ('src/managr/screen.py', 'FOLD_KEYS = {" ": "toggle", "x": "all", "h": "left", "l": "right"}', 'FOLD_KEYS = {"x": "all", "h": "left", "l": "right"}'),
         ],
         'test_layers.py',
         'space folds the row',
@@ -3423,7 +3424,7 @@ def check_fold_all_opens_tabs_guard_is_real():
     check_revert(
         'an x that leaves the tabs folded fails the layer tests',
         [
-            ('src/managr/overlay.py', '                    for r in self.navigatr.rows\n                    if r.kind == navigatr_mod.TAB\n', '                    for r in self.navigatr.rows\n                    if False\n'),
+            ('src/managr/navview.py', '                    for r in self.navigatr.rows\n                    if r.kind == navigatr_mod.TAB\n', '                    for r in self.navigatr.rows\n                    if False\n'),
         ],
         'test_layers.py',
         'x opens the tabs too',
@@ -3435,7 +3436,7 @@ def check_fold_left_parent_guard_is_real():
     check_revert(
         'a left that does not fold the parent fails the layer tests',
         [
-            ('src/managr/overlay.py', '        if key is None or (action == "left" and folded):\n', '        if key is None:\n'),
+            ('src/managr/navview.py', '        if key is None or (action == "left" and folded):\n', '        if key is None:\n'),
         ],
         'test_layers.py',
         'left folds the parent',
@@ -3447,7 +3448,7 @@ def check_stops_panes_guard_is_real():
     check_revert(
         'a cursor that stops on the open headings fails the layer tests',
         [
-            ('src/managr/overlay.py', '        key = self._fold_key_of(row)\n        return key is None or key in self._folded\n', '        return True\n'),
+            ('src/managr/navview.py', '        key = self._fold_key_of(row)\n        return key is None or key in self._folded\n', '        return True\n'),
         ],
         'test_layers.py',
         'the cursor stops on panes and folded rows',
@@ -3459,7 +3460,7 @@ def check_move_skips_guard_is_real():
     check_revert(
         'a j that lands on a heading fails the layer tests',
         [
-            ('src/managr/overlay.py', '            while 0 <= index < len(items) and not self._is_stop(items[index]):\n', '            while False:\n'),
+            ('src/managr/navview.py', '            while 0 <= index < len(items) and not self._is_stop(items[index]):\n', '            while False:\n'),
         ],
         'test_layers.py',
         'j and k pass over the headings',
@@ -3471,7 +3472,7 @@ def check_snap_cursor_guard_is_real():
     check_revert(
         'a cursor left on a heading fails the layer tests',
         [
-            ('src/managr/overlay.py', '        self._snap_cursor(visible)\n', ''),
+            ('src/managr/navview.py', '        self._snap_cursor(visible)\n', ''),
         ],
         'test_layers.py',
         'the cursor goes on to a stop',
@@ -3483,7 +3484,7 @@ def check_single_tab_hidden_guard_is_real():
     check_revert(
         'a single-pane tab that is drawn fails the layer tests',
         [
-            ('src/managr/overlay.py', '            row.kind == navigatr_mod.TAB\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.TAB\n            and row.lone\n'),
+            ('src/managr/navview.py', '            row.kind == navigatr_mod.TAB\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.TAB\n            and row.lone\n'),
         ],
         'test_layers.py',
         "a single-pane tab is its pane's row",
@@ -3495,7 +3496,7 @@ def check_single_pane_depth_guard_is_real():
     check_revert(
         "a single tab's pane that does not move up fails the layer tests",
         [
-            ('src/managr/overlay.py', '            row.kind == navigatr_mod.PANE\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.PANE\n            and row.lone\n'),
+            ('src/managr/navview.py', '            row.kind == navigatr_mod.PANE\n            and (row.lone or row.single)\n', '            row.kind == navigatr_mod.PANE\n            and row.lone\n'),
         ],
         'test_layers.py',
         "a single tab's pane moves up",
@@ -3507,7 +3508,7 @@ def check_single_label_guard_is_real():
     check_revert(
         "a merged row without the tab's name fails the layer tests",
         [
-            ('src/managr/overlay.py', '            return "%s · %s" % (self._plain_text(row.tab_label), label)\n', '            return label\n'),
+            ('src/managr/navview.py', '            return "%s · %s" % (self._plain_text(row.tab_label), label)\n', '            return label\n'),
         ],
         'test_layers.py',
         'the merged row names the tab',
@@ -3531,7 +3532,7 @@ def check_rearrange_cursor_guard_is_real():
     check_revert(
         'a cursor that moves to another row on r fails the layer tests',
         [
-            ('src/managr/overlay.py', '        self._carried = None\n        self._put_cursor_on(row)\n        self.message = "enter picks', '        self._carried = None\n        self.message = "enter picks'),
+            ('src/managr/navview.py', '        self._carried = None\n        self._put_cursor_on(row)\n        self.message = "enter picks', '        self._carried = None\n        self.message = "enter picks'),
         ],
         'test_layers.py',
         'the cursor stays on its row on r',
@@ -3543,7 +3544,7 @@ def check_left_top_quiet_guard_is_real():
     check_revert(
         'a left at the top that complains fails the layer tests',
         [
-            ('src/managr/overlay.py', '            if parent < 0 and action == "left":\n                return\n', ''),
+            ('src/managr/navview.py', '            if parent < 0 and action == "left":\n                return\n', ''),
         ],
         'test_layers.py',
         'left at the top is quiet',
@@ -3555,8 +3556,8 @@ def check_parent_display_depth_guard_is_real():
     check_revert(
         'a parent found past a hidden tab fails the layer tests',
         [
-            ('src/managr/overlay.py', '        depth = self._display_depth(rows[index])\n', '        depth = rows[index].depth\n'),
-            ('src/managr/overlay.py', '            if self._display_depth(rows[candidate]) < depth:\n', '            if rows[candidate].depth < depth:\n'),
+            ('src/managr/navview.py', '        depth = self._display_depth(rows[index])\n', '        depth = rows[index].depth\n'),
+            ('src/managr/navview.py', '            if self._display_depth(rows[candidate]) < depth:\n', '            if rows[candidate].depth < depth:\n'),
         ],
         'test_layers.py',
         'the parent of a merged row is its space',
@@ -3604,7 +3605,7 @@ def check_open_on_here_guard_is_real():
     check_revert(
         'a navigatr that does not open on the current pane fails the layer tests',
         [
-            ('src/managr/overlay.py', '            if here >= 0:\n                self.navigatr.cursor = here\n', '            pass\n'),
+            ('src/managr/navview.py', '            if here >= 0:\n                self.navigatr.cursor = here\n', '            pass\n'),
         ],
         'test_layers.py',
         'the cursor starts where the session is',
@@ -3616,7 +3617,7 @@ def check_childless_marker_guard_is_real():
     check_revert(
         'a fold marker on an empty row fails the layer tests',
         [
-            ('src/managr/overlay.py', '        if id(row) in self._childless:\n            return None\n', ''),
+            ('src/managr/navview.py', '        if id(row) in self._childless:\n            return None\n', ''),
         ],
         'test_layers.py',
         'no marker on a leaf',
@@ -3628,7 +3629,7 @@ def check_here_deepest_guard_is_real():
     check_revert(
         'a here mark on the space instead of the pane fails the layer tests',
         [
-            ('src/managr/overlay.py', '            if row.current:\n                here = index\n', '            if row.current and here < 0:\n                here = index\n'),
+            ('src/managr/navview.py', '            if row.current:\n                here = index\n', '            if row.current and here < 0:\n                here = index\n'),
         ],
         'test_layers.py',
         'the deepest current row',
@@ -3652,7 +3653,7 @@ def check_lone_pane_depth_guard_is_real():
     check_revert(
         'a pane of a hidden tab that does not move up fails the layer tests',
         [
-            ('src/managr/overlay.py', '            return max(0, row.depth - 1)\n', '            return row.depth\n'),
+            ('src/managr/navview.py', '            return max(0, row.depth - 1)\n', '            return row.depth\n'),
         ],
         'test_layers.py',
         'the panes of a lone tab move up',
@@ -3664,7 +3665,7 @@ def check_lone_tab_rearranging_guard_is_real():
     check_revert(
         'a lone tab hidden while rearranging fails the layer tests',
         [
-            ('src/managr/overlay.py', '        return not self._rearranging\n', '        return True\n'),
+            ('src/managr/navview.py', '        return not self._rearranging\n', '        return True\n'),
         ],
         'test_layers.py',
         'the lone tab is a drop target',
@@ -3688,7 +3689,7 @@ def check_open_tab_tally_guard_is_real():
     check_revert(
         'an open tab with a tally fails the layer tests',
         [
-            ('src/managr/overlay.py', '        elif row.kind == navigatr_mod.WORKSPACE or key in self._folded:\n', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB):\n'),
+            ('src/managr/rows.py', '        elif row.kind == navigatr_mod.WORKSPACE or key in self._folded:\n', '        elif row.kind in (navigatr_mod.WORKSPACE, navigatr_mod.TAB):\n'),
         ],
         'test_layers.py',
         'the tally of a folded tab',
@@ -3700,7 +3701,7 @@ def check_no_subtitle_guard_is_real():
     check_revert(
         'a places tree with a subtitle fails the layer tests',
         [
-            ('src/managr/overlay.py', '            return AGENTS_HINT if self._is_agents() else ""\n', '            return AGENTS_HINT if self._is_agents() else "the spaces, tabs and panes"\n'),
+            ('src/managr/render.py', '            return AGENTS_HINT if self._is_agents() else ""\n', '            return AGENTS_HINT if self._is_agents() else "the spaces, tabs and panes"\n'),
         ],
         'test_layers.py',
         'no subtitle',
@@ -3712,7 +3713,7 @@ def check_opens_expanded_guard_is_real():
     check_revert(
         'a navigatr that opens folded fails the layer tests',
         [
-            ('src/managr/overlay.py', '        return self._folds.get(key, False)\n', '        return self._folds.get(key, row.kind == navigatr_mod.WORKSPACE)\n'),
+            ('src/managr/navview.py', '        return self._folds.get(key, False)\n', '        return self._folds.get(key, row.kind == navigatr_mod.WORKSPACE)\n'),
         ],
         'test_layers.py',
         'the tree opens expanded',
@@ -3724,7 +3725,7 @@ def check_agents_here_guard_is_real():
     check_revert(
         'a focused agent that is not marked fails the layer tests',
         [
-            ('src/managr/overlay.py', 'self._here_colour() if row.current else ""', '""'),
+            ('src/managr/rows.py', 'self._here_colour() if row.current else ""', '""'),
         ],
         'test_layers.py',
         "the focused agent's colour",
@@ -3988,7 +3989,7 @@ def check_root_footer_guard_is_real():
     check_revert(
         "a layer footer that names the tui keys fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             '            options = [["esc back", "⌫ up", filter_hint], ["esc back", "⌫ up"], ["esc back"]]\n',
             '            options = [["esc back", "⌫ up", filter_hint, "l/b/y tui"], '
             '["esc back", "⌫ up", filter_hint], ["esc back", "⌫ up"], ["esc back"]]\n',
@@ -4008,7 +4009,7 @@ def check_hint_fit_guard_is_real():
     check_revert(
         "a hint cut by characters fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/screen.py",
             '    phrases = HINT_PHRASE.split(hint)\n'
             '    for count in range(len(phrases) - 1, 0, -1):\n'
             '        text = ", ".join(phrases[:count])\n'
@@ -4032,7 +4033,7 @@ def check_root_section_guard_is_real():
     check_revert(
         "a root section with nothing in it fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "        for title, block in blocks:\n"
             "            if not block:\n"
             "                continue\n",
@@ -4052,7 +4053,7 @@ def check_shift_note_guard_is_real():
     check_revert(
         "a shift note that ignores the splits fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "            if entry.split_key != entry.key.upper():\n"
             "                return False\n",
             "",
@@ -4119,7 +4120,7 @@ def check_filter_key_taken_guard_is_real():
     check_revert(
         "a footer that offers /filter over a layer's own / fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        return FILTER_KEY in self._key_lookup()[0]\n",
             "        return False\n",
         )],
@@ -4137,7 +4138,7 @@ def check_reference_slash_guard_is_real():
     check_revert(
         "a footer that offers /filter over a reference key of / fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             '        if self.layer_id == "root" and self.tree.reference_key == FILTER_KEY:\n'
             "            return True\n",
             "",
@@ -4156,7 +4157,7 @@ def check_reference_hint_guard_is_real():
     check_revert(
         "a root footer that names a reference view its key does not open fails the layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             '        if self.layer_id == "root" and self.tree.reference_key and not self.filtering:\n'
             '            reference = "%s all bindings" % self.tree.reference_key\n',
             '        if self.layer_id == "root" and not self.filtering:\n'
@@ -4309,7 +4310,7 @@ def check_fold_guard_is_real():
     check_revert(
         'a space that is never folded fails the navigatr tests',
         [
-            ('src/managr/overlay.py', '            if folding and self._is_folded(row):\n', '            if False:\n'),
+            ('src/managr/navview.py', '            if folding and self._is_folded(row):\n', '            if False:\n'),
         ],
         'test_layers.py',
         'the folds',
@@ -4376,7 +4377,7 @@ def check_navigatr_footer_guard_is_real():
     check_revert(
         'a footer without the fold keys fails the layer tests',
         [
-            ('src/managr/overlay.py', '            "esc back · 1-9 space · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump",\n            "esc back · space fold · x all · r move · ←→ walk",\n            "esc back · space fold · x all · r move",\n            "esc back · space fold · x all",\n', '            "esc back · enter jump · ↑↓ j/k move",\n'),
+            ('src/managr/chrome.py', '            "esc back · 1-9 space · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump · ↑↓ j/k move",\n            "esc back · space fold · x all · ←→ walk · r move · enter jump",\n            "esc back · space fold · x all · r move · ←→ walk",\n            "esc back · space fold · x all · r move",\n            "esc back · space fold · x all",\n', '            "esc back · enter jump · ↑↓ j/k move",\n'),
         ],
         'test_layers.py',
         'the footer',
@@ -4442,7 +4443,7 @@ def check_root_context_render_guard_is_real():
     check_revert(
         "a render that reads the session fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/render.py",
             "    def render(self):\n"
             "        rows, inner, frame = self._layout()\n",
             "    def render(self):\n"
@@ -4485,7 +4486,7 @@ def check_root_context_ladder_guard_is_real():
     check_revert(
         "a context line that keeps the pane and the tab fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             '            options += [(kept, "none") for kept in range(len(place) - 1, 0, -1)]\n',
             '            options += [(len(place), "none")]\n',
         )],
@@ -4505,7 +4506,7 @@ def check_root_context_focus_guard_is_real():
         "a root that names the pane the overlay was opened on fails the root context tests",
         [
             (
-                "src/managr/overlay.py",
+                "src/managr/chrome.py",
                 "        self.overview = navigatr_mod.overview(self.context.client, self.context.pane_id)\n",
                 "        self.overview = navigatr_mod.overview(self.context.client, self._opened_on)\n",
             ),
@@ -4548,7 +4549,7 @@ def check_root_context_escape_guard_is_real():
     check_revert(
         "an esc back to the root that does not read the session fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        self._reset_view()\n"
             "        if self.layer_id == \"root\":\n"
             "            self._read_root()\n",
@@ -4568,7 +4569,7 @@ def check_root_context_action_guard_is_real():
     check_revert(
         "a kept-open root action that does not read the session fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        if self.layer_id == \"root\":\n"
             "            # The action left the overlay open on the root, so the root is\n"
             "            # shown again and its read is taken again.\n"
@@ -4591,7 +4592,7 @@ def check_root_context_baseline_guard_is_real():
     check_revert(
         "a root read that takes a moved workspace as its baseline fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        elif self._left_the_context():\n"
             "            self.running = False\n"
             "            self.overview = navigatr_mod.Overview()\n"
@@ -4614,7 +4615,7 @@ def check_root_context_unknown_place_guard_is_real():
     check_revert(
         "a root read that compares against an unknown place closes the overlay on open",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        if self.context.workspace_id is None or self.context.tab_id is None:\n"
             "            self.context.refresh()\n"
             "        elif self._left_the_context():\n",
@@ -4634,7 +4635,7 @@ def check_root_context_drop_guard_is_real():
     check_revert(
         "a context line cut by the frame when even the workspace does not fit fails the root context tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/chrome.py",
             "        if fit is None:\n"
             "            return \"\"\n",
             "        if fit is None:\n"
@@ -4788,7 +4789,7 @@ def check_flag_reload_guard_is_real():
     check_revert(
         "a Herdr flag written without a reload fails the config layer tests",
         [(
-            "src/managr/overlay.py",
+            "src/managr/layerview.py",
             "        result, problem = safe_call(\n"
             "            self.context.client, \"server.reload_config\", {}, \"cannot reload the config\"\n"
             "        )\n",

@@ -223,14 +223,14 @@ goes back to the root layer and the overlay stays open. There are two because
 
 ### How a row is drawn
 
-- **`overlay._fit_row`** decides what fits. A row is a list of *parts*, each
+- **`rows._fit_row`** decides what fits. A row is a list of *parts*, each
   with a priority (what is given up first), a place (before the label, after
   it, or at the right-hand end) and a colour.
-- **`overlay._navigatr_line`** composes a row of the places tree: "you are
+- **`rows._navigatr_line`** composes a row of the places tree: "you are
   here", the cursor, the number, the indentation, the fold marker and the
   name, and on the right the tally of a space (or folded tab) or the agent
   and state of a pane, right-aligned one column short of the frame.
-- **`overlay._agent_line`** composes a row of the agents list: the status
+- **`rows._agent_line`** composes a row of the agents list: the status
   word in a column, the location at the right.
 - **`table.visible_width`** is the only way to measure anything. A CJK title
   is one character and two columns.
@@ -357,7 +357,7 @@ opens a folded row and the cursor goes to its first pane. A folded row has a
 - **A fold is a lens, not a drop.** `build()` keeps "nothing is dropped"; the
   folded row stays, the numbers still reach it, its rows are one key away.
   The fold, and the hiding of a lone tab, belong in the view
-  (`overlay._folded_rows`), not in `build()`.
+  (`navview._folded_rows`), not in `build()`.
 - **A filter suspends the folds**, because a place the filter cannot reach is
   a place the user cannot go. Folding while a filter is in force is refused,
   not swallowed. The folds come back when the filter is cleared.
@@ -538,7 +538,7 @@ actions.
   one: a terminal that cannot draw the glyph shows a box, also one column).
   `icons = false` turns them off.
 - **Every colour the overlay opens is closed, in one place**
-  (`overlay._paint`). The one exception is a band row (below).
+  (`rows._paint`). The one exception is a band row (below).
 - **The cursor is hidden while a list is drawn**, shown in the input state and
   the filter, and put at the end of what the user is typing. Otherwise it is
   parked on the row after the frame, where it reads as a leftover.
