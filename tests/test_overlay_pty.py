@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from support import (  # noqa: E402
     ANSI,
+    FRAME_START,
     PtySession,
     after_scroll,
     display_width,
@@ -337,8 +338,6 @@ overlay_mod.Overlay(tree, ctx).run()
             rows=rows,
             columns=columns,
             timeout=timeout,
-            pre_wait=0.5,
-            key_gap=0.2,
         )
         return out, err
 
@@ -473,9 +472,11 @@ surface.run()
                 except OSError:
                     return
 
+        # The first frame is drawn after raw mode is on; a fixed sleep was
+        # too short under load, the same flake as test_config_layer's.
+        session.read_until(lambda seen: FRAME_START in seen, 10, "the first frame")
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
-        time.sleep(1.0)
 
         during = termios_mod.tcgetattr(master)
         self.assertFalse(during[3] & termios_mod.ICANON, "the overlay never entered raw mode")
@@ -513,7 +514,7 @@ surface.run()
             # Let the overlay enter raw mode and render first. Writing to a
             # pty that still has pending input makes tcsetattr block on
             # macOS, and the test would be measuring the wrong thing.
-            time.sleep(1.0)
+            session.read_until(lambda seen: FRAME_START in seen, 10, "the first frame")
 
             # Fill the pty's output queue from this side, so the overlay's
             # next render cannot get out and the overlay blocks in the
@@ -643,8 +644,6 @@ sys.stderr.write("CALLS=" + repr(client.calls) + "\n")
             rows=rows,
             columns=columns,
             timeout=timeout,
-            pre_wait=0.5,
-            key_gap=0.25,
         )
         return out, err
 

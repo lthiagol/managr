@@ -215,8 +215,6 @@ def run_overlay(keys, timeout=25.0):
         rows=30,
         columns=100,
         timeout=10.0,
-        pre_wait=1.0,
-        key_gap=0.7,
         tail=0,
         cwd=ROOT,
     )

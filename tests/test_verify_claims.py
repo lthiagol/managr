@@ -14,7 +14,9 @@ Run: python3 tests/test_verify_claims.py
 import contextlib
 import io
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -148,6 +150,37 @@ class TestScheduler(unittest.TestCase):
         self.assertTrue(vc.is_pty_guard(vc.check_crlf_guard_is_real))
         self.assertTrue(vc.is_pty_guard(vc.check_multikey))
         self.assertFalse(vc.is_pty_guard(vc.check_keep_guard_is_real))
+
+    def test_a_suite_that_calls_the_pty_driver_is_a_pty_suite(self):
+        # test_config_layer.py drives a pty but was run in the parallel lane,
+        # where it flaked under load: a false pass inside a guard run.
+        with tempfile.TemporaryDirectory() as tests_dir:
+            for name, body in (
+                ("test_drives.py", "out = run_in_pty([sys.executable], [])\n"),
+                ("test_plain.py", "self.assertEqual(1, 1)\n"),
+            ):
+                with open(os.path.join(tests_dir, name), "w") as handle:
+                    handle.write(body)
+            self.assertTrue(vc.is_pty_suite("test_drives.py", tests_dir))
+            self.assertFalse(vc.is_pty_suite("test_plain.py", tests_dir))
+        self.assertTrue(vc.is_pty_suite("test_config_layer.py"))
+        self.assertFalse(vc.is_pty_suite("test_table.py"))
+
+    def test_a_guard_on_a_pty_suite_is_serial_and_its_run_holds_the_lock(self):
+        def guard():
+            vc.check_revert("g", [], "test_config_layer.py", "d")
+
+        self.assertTrue(vc.is_pty_guard(guard))
+        held = []
+
+        def fake_run(command, **kwargs):
+            held.append(vc.PTY_LOCK.locked())
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with mock.patch.object(vc.subprocess, "run", fake_run):
+            vc.run_tests("test_config_layer.py")
+            vc.run_tests("test_table.py")
+        self.assertEqual(held, [True, False])
 
     def test_the_summary_keeps_mains_order(self):
         import time

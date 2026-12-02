@@ -222,6 +222,39 @@ class PtySession:
             output += chunk
         return output
 
+    def read_until(self, done, timeout, what):
+        """Read until `done(output so far)`, the child ends, or `timeout`.
+
+        A timeout with the child still running raises TimeoutError naming
+        `what`: a test that goes on without what it waited for checks the
+        wrong screen.
+        """
+        output = b""
+        deadline = time.monotonic() + timeout
+        while not done(output):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                if self.proc.poll() is not None:
+                    return output
+                raise TimeoutError(
+                    "timed out after %.1fs waiting for %s; output so far: %r"
+                    % (timeout, what, output[-400:])
+                )
+            if not select.select([self.master], [], [], min(left, 0.1))[0]:
+                if self.proc.poll() is not None and not select.select(
+                    [self.master], [], [], 0
+                )[0]:
+                    return output
+                continue
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError:
+                return output
+            if not chunk:
+                return output
+            output += chunk
+        return output
+
     def wait(self, timeout):
         """Wait for the child; kill it if it does not end in `timeout`."""
         try:
@@ -243,14 +276,21 @@ class PtySession:
         return stderr
 
 
+# The overlay clears the screen at the top of every frame, after it has put
+# the terminal in raw mode: once this is on the pty, a key sent is a key the
+# overlay reads, not one the line discipline cooks.
+FRAME_START = b"\x1b[H\x1b[2J"
+
+
 def run_in_pty(
     argv,
     keys=(),
     rows=24,
     columns=80,
     timeout=6.0,
-    pre_wait=0.4,
-    key_gap=0.25,
+    ready=FRAME_START,
+    wait_timeout=10.0,
+    settle=0.05,
     tail=0.3,
     cwd=None,
     record_termios=False,
@@ -263,26 +303,42 @@ def run_in_pty(
     because on Linux tcgetattr on the slave fails with EIO once the master
     is closed. Otherwise they are None.
 
-    The sleeps are arguments because the callers differ on them: the
-    overlay needs `pre_wait` to enter raw mode, and a key is sent only
-    after the previous frame is drawn (`key_gap`). `tail` is how long the
+    The pacing waits on the screen, not on the clock. The first key goes
+    once `ready` is on the pty (the overlay's first frame, so raw mode is
+    on), and every later key once the previous one has drawn something and
+    the output has been quiet for `settle` seconds. A fixed sleep was too
+    short under load: a key sent before raw mode was cooked away, and the
+    test saw the root. Each wait gives up after `wait_timeout` seconds with
+    a TimeoutError naming what it waited for, never by going on: a guard
+    passes when its suite fails, so a wait cut short would be a false pass.
+    A child that has exited ends the wait instead. `tail` is how long the
     output is read after the last key (0 for none).
     """
     session = PtySession(
         argv, rows=rows, columns=columns, cwd=cwd, keep_slave=record_termios
     )
-    output = b""
-    time.sleep(pre_wait)
-    during = None
-    if record_termios:
-        during = termios.tcgetattr(session.slave)
-    for key in keys:
-        if not session.send(key):
-            break
-        time.sleep(key_gap)
-        output += session.drain()
-    if tail:
-        output += session.drain(tail)
+    try:
+        output = session.read_until(
+            lambda seen: ready in seen, wait_timeout, "the first frame (%r)" % ready
+        )
+        output += session.drain(settle)
+        during = None
+        if record_termios:
+            during = termios.tcgetattr(session.slave)
+        for key in keys:
+            if not session.send(key):
+                break
+            output += session.read_until(
+                bool, wait_timeout, "a frame after the key %r" % key
+            )
+            output += session.drain(settle)
+        if tail:
+            output += session.drain(tail)
+    except BaseException:
+        session.proc.kill()
+        session.wait(5)
+        session.close()
+        raise
     session.wait(timeout)
     after = None
     if record_termios:

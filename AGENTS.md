@@ -115,7 +115,7 @@ How a row is drawn (`_fit_row`, `_navigatr_line`, `_agent_line`) is in
    `/usr/bin/python3` (on macOS that is 3.9, the interpreter with no `tomllib`,
    so the one that exercises the fallback parser).
 3. **`make verify-claims`**: each guard breaks the code on purpose. It is a
-   **background job** (fifteen minutes; see Commands).
+   **background job** (about five minutes; see Commands).
 4. **`make live-check`**: the real overlay, driven through a pty against the
    running server. A change only the unit tests see was not tested.
 5. **A review that reads the diff and breaks the code itself**, not one that
@@ -152,8 +152,10 @@ one, so a new file is picked up.
 
 **`make verify-claims` is a background job.** It runs every guard; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
-suite, stopping at its first failure. The guards run in parallel (one worker
-per core but one), except the pty ones, which run one at a time in a lane of
+suite, stopping at its first failure; the whole run takes about five minutes.
+The guards run in parallel (one worker
+per core but one), except the pty ones (a guard whose suite's file drives the pty driver,
+`is_pty_suite`), which run one at a time in a lane of
 their own: a guard passes when its suite fails, so a pty test timing out under
 load would be a false pass. `VERIFY_JOBS=N` sets the workers; `VERIFY_JOBS=1`
 runs everything serially. Before any guard, every suite the guards name runs

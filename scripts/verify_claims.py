@@ -45,7 +45,8 @@ _PRINT_LOCK = threading.Lock()
 # the wrong lane.
 PTY_SUITE = "test_overlay_pty.py"
 PTY_LOCK = threading.Lock()
-PTY_MARKERS = (PTY_SUITE, "drive(", "run_in_pty(")
+# What drives a pty, in a guard's own source or in a suite's file.
+PTY_MARKERS = ("drive(", "run_in_pty(", "PtySession(")
 
 
 # Set once the run is interrupted: a suite killed by the same Ctrl-C exits
@@ -76,14 +77,40 @@ def jobs():
     return max(1, (os.cpu_count() or 1) - 1)
 
 
+_PTY_SUITES = {}
+_PTY_SUITES_LOCK = threading.Lock()
+
+
+def is_pty_suite(suite, tests_dir=None):
+    """Whether a suite drives a pty, read from the suite's own file.
+
+    Not a list of names: test_config_layer.py drove a pty from the parallel
+    lane, flaked under load, and inside a guard run that flake is a false
+    pass. Any suite that calls the pty driver is a pty suite.
+    """
+    path = os.path.join(tests_dir or os.path.join(ROOT, "tests"), suite)
+    with _PTY_SUITES_LOCK:
+        if path not in _PTY_SUITES:
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    text = handle.read()
+                _PTY_SUITES[path] = any(marker in text for marker in PTY_MARKERS)
+            except OSError:
+                # A suite that cannot be read is not known to be safe.
+                _PTY_SUITES[path] = True
+        return _PTY_SUITES[path]
+
+
 def is_pty_guard(guard):
-    """Whether a guard runs a pty: the pty suite, or a pty of its own."""
+    """Whether a guard runs a pty: a pty suite, or a pty of its own."""
     try:
         source = inspect.getsource(guard)
     except (OSError, TypeError):
         # A guard whose source cannot be read is not known to be safe.
         return True
-    return any(marker in source for marker in PTY_MARKERS)
+    if any(marker in source for marker in PTY_MARKERS):
+        return True
+    return any(is_pty_suite(suite) for suite in SUITE_NAME.findall(source))
 
 
 def _run_one(guard):
@@ -158,7 +185,7 @@ def preflight(guards, workers):
 
     A guard passes when its suite fails, so a suite that is already red (a
     broken runner, the environment, load) would make every guard on it a
-    false pass. The pty suite still runs alone: run_tests holds PTY_LOCK.
+    false pass. A pty suite still runs alone: run_tests holds PTY_LOCK.
     """
     global PREFLIGHTED
     suites = guard_suites(guards)
@@ -202,7 +229,7 @@ def run_tests(suite, cwd=None):
     # TextTestRunner and ignore `-f`, so the runner's default is changed
     # before the suite runs, as itself, under __main__.
     command = [sys.executable, "-c", FAILFAST, path]
-    lock = PTY_LOCK if suite == PTY_SUITE else _NO_LOCK
+    lock = PTY_LOCK if is_pty_suite(suite) else _NO_LOCK
     with lock:
         proc = subprocess.run(
             command,
@@ -331,8 +358,6 @@ sys.stderr.write("CALLS=" + repr(ctx.client.calls) + "\n")
             rows=rows,
             columns=columns,
             timeout=5,
-            pre_wait=1.0,
-            key_gap=0.6,
             tail=0,
             cwd=ROOT,
         )
@@ -3934,6 +3959,9 @@ def main():
         check_snapshot_fallback_guard_is_real,
         check_preflight_guard_is_real,
         check_not_preflighted_guard_is_real,
+        check_pty_suite_guard_is_real,
+        check_pty_wait_timeout_guard_is_real,
+        check_pty_key_wait_guard_is_real,
     ]
     red = preflight(guards, jobs())
     if red:
@@ -4676,6 +4704,24 @@ def check_preflight_guard_is_real():
     )
 
 
+def check_pty_suite_guard_is_real():
+    """Classify a suite by its file, so a pty suite never runs in parallel.
+
+    test_config_layer.py drives a pty and ran in the parallel lane, where it
+    flaked under load; inside a guard run that flake is a false pass.
+    """
+    check_revert(
+        "a pty suite run in the parallel lane fails the runner tests",
+        [(
+            "scripts/verify_claims.py",
+            "                _PTY_SUITES[path] = any(marker in text for marker in PTY_MARKERS)\n",
+            "                _PTY_SUITES[path] = False\n",
+        )],
+        "test_verify_claims.py",
+        "classifying a suite as pty by its own file",
+    )
+
+
 def check_not_preflighted_guard_is_real():
     """Fail a guard whose suite preflight did not run green.
 
@@ -4807,5 +4853,38 @@ def check_multiline_array_guard_is_real():
     )
 
 
+def check_pty_wait_timeout_guard_is_real():
+    """A pty wait that times out raises, never goes on with what it has.
+
+    A guard passes when its suite fails: a test that went on with a partial
+    screen would fail for the wrong reason, or pass on the wrong screen.
+    """
+    check_revert(
+        "a pty wait that returns on timeout fails the driver tests",
+        [(
+            "tests/support.py",
+            "                raise TimeoutError(\n",
+            "                return output\n                raise TimeoutError(\n",
+        )],
+        "test_pty_driver.py",
+        "raising TimeoutError when a pty wait runs out",
+    )
+
+
+def check_pty_key_wait_guard_is_real():
+    """Each key waits for the previous key's frame, not for a quiet spell."""
+    check_revert(
+        "a key sent before the previous frame fails the driver tests",
+        [(
+            "tests/support.py",
+            "                bool, wait_timeout, \"a frame after the key %r\" % key\n",
+            "                lambda seen: True, wait_timeout, \"a frame after the key %r\" % key\n",
+        )],
+        "test_pty_driver.py",
+        "waiting for a frame after each key",
+    )
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
+
