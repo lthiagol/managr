@@ -4213,11 +4213,11 @@ def check_unknown_field_guard_is_real():
         "a silently ignored layer field fails the shared tests",
         [(
             "src/managr/tree.py",
-            "            if field not in known:\n"
+            "            if setting not in known:\n"
             "                merge_mod.unknown_field(\n"
-            "                    PLUGIN, path, field, what, name or None\n"
+            "                    PLUGIN, path, setting, what, name or None\n"
             "                )\n",
-            "            if field not in known:\n"
+            "            if setting not in known:\n"
             "                pass\n",
         )],
         "test_shared.py",

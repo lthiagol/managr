@@ -37,7 +37,7 @@ PLUGIN = "managr"
 # The warnings are printed once each: the overlay renders on every
 # keystroke, and a message on every keystroke is noise. Every module that
 # warns goes through here, so there is one set of what has been said.
-_WARNED = set()
+_WARNED: set = set()
 
 
 def warn_once(plugin, message):

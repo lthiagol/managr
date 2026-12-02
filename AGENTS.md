@@ -130,8 +130,9 @@ How a row is drawn (`_fit_row`, `_navigatr_line`, `_agent_line`) is in
 ```sh
 make help          # every target
 make test          # the test suites (every tests/test_*.py)
-make check         # lint + test, on python3 and on /usr/bin/python3
-make lint          # byte-compile everything
+make check         # lint + typecheck + test, on python3 and on /usr/bin/python3
+make lint          # byte-compile everything, then ruff check
+make typecheck     # mypy on src/managr
 make install       # link, add the binding, reload
 make uninstall     # remove the binding, then unlink
 make status        # a one-screen summary
@@ -300,3 +301,8 @@ no `tomllib`, which is why `tomlite.py` exists.
 - Tests for anything that edits user files, guesses at formats, or claims a
   terminal is a terminal.
 - Diagnostics to stderr; the overlay is the only thing that writes to stdout.
+- ruff and mypy are optional dev tools, configured in `pyproject.toml` (tool
+  config only; the plugin is not a package). `make lint` and `make typecheck`
+  skip each one that is not installed. mypy targets 3.10 (it cannot target
+  3.9); `make check` on `/usr/bin/python3` is what enforces 3.9. `ruff format`
+  is not used: it would rewrite most of the tree and move the revert strings.

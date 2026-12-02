@@ -15,9 +15,9 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from managr import table as table_mod  # noqa: E402
 from support import display_width  # noqa: E402
 
+from managr import table as table_mod  # noqa: E402
 
 # The columns the overlay uses, and the cells of a layer with two items.
 COLUMNS = [

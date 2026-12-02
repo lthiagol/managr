@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 from support import ANSI  # noqa: E402
+
 from managr.client import HerdrClient, default_socket_path  # noqa: E402
 
 DRIVER = r'''

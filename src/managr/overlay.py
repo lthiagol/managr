@@ -48,23 +48,23 @@ import unicodedata
 try:
     import select
 except ImportError:  # pragma: no cover - windows
-    select = None
+    # mypy types a module name as the module; None marks it missing here.
+    select = None  # type: ignore[assignment]
 
 try:
     import termios
     import tty
 except ImportError:  # pragma: no cover - windows
-    termios = None
-    tty = None
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 
 from . import actions as actions_mod
-from . import table
-from . import visuals as visuals_mod
-from . import navigatr as navigatr_mod
 from . import custom as custom_mod
 from . import flags as flags_mod
+from . import navigatr as navigatr_mod
+from . import table, tuipopup
 from . import tree as tree_mod
-from . import tuipopup
+from . import visuals as visuals_mod
 from .client import failure, safe_call
 from .keymap import user_config_path as keymap_path
 from .table import truncate

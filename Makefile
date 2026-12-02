@@ -13,7 +13,7 @@ PLUGIN_ID ?= managr
 HERE := $(CURDIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help test check lint tree explain link unlink enable disable \
+.PHONY: help test check lint typecheck tree explain link unlink enable disable \
         config-install config-uninstall config-status config-print status \
         install uninstall reload clean open print live-check screenshots \
         live-workspace-check \
@@ -31,13 +31,31 @@ help:
 test:
 	@for t in tests/test_*.py; do $(PYTHON) $$t || exit 1; done
 
-## lint: byte-compile everything
+## lint: byte-compile everything, then ruff check (if installed)
+#
+# ruff and mypy are optional dev tools, configured in pyproject.toml: a
+# machine without them still lints and tests, and says what it skipped.
+# `ruff format` is not enforced: it would rewrite most of the tree and
+# move the revert strings verify_claims.py pins to exact source text.
 lint:
 	@$(PYTHON) -m compileall -q src scripts bin >/dev/null
 	@echo "compiles cleanly"
+	@if command -v ruff >/dev/null 2>&1; then \
+		ruff check src scripts tests bin/managr; \
+	else \
+		echo "ruff not installed, skipped"; \
+	fi
 
-## check: lint + test, on every python
-check: lint test
+## typecheck: mypy on src/managr (if installed)
+typecheck:
+	@if command -v mypy >/dev/null 2>&1; then \
+		mypy src/managr; \
+	else \
+		echo "mypy not installed, skipped"; \
+	fi
+
+## check: lint + typecheck + test, on every python
+check: lint typecheck test
 	@echo
 	@echo "=== the system python (3.9 on macOS) ==="
 	@if [ -x /usr/bin/python3 ]; then \

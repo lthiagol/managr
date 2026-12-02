@@ -27,8 +27,8 @@ import os
 import re
 from dataclasses import dataclass
 
-from . import tomlite
 from . import merge as merge_mod
+from . import tomlite
 
 # The actions of the flag rows. They are the overlay's own, not executors:
 # a toggle edits a file, it does not call Herdr's keymap.

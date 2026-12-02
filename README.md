@@ -218,7 +218,9 @@ theme's red, yellow and green.
 ## Contributing
 
 See [`AGENTS.md`](AGENTS.md), and [`docs/design.md`](docs/design.md) for the
-reasons behind the design. `make help` lists every target.
+reasons behind the design. `make help` lists every target. `make check`
+also runs ruff and mypy when they are installed (optional; configured in
+`pyproject.toml`).
 
 The screenshots are the real overlay drawing a made-up session:
 `make screenshots` redraws them.

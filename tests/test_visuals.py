@@ -22,12 +22,13 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
+from support import display_width, make_overlay, stderr_of  # noqa: E402
+
 from managr import merge as merge_mod  # noqa: E402
 from managr import table as table_mod  # noqa: E402
 from managr import tomlite  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
-from support import display_width, make_overlay, stderr_of  # noqa: E402
 
 
 class TestColourParsing(unittest.TestCase):

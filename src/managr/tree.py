@@ -22,6 +22,7 @@ sibling table that names its layer:
 import os
 import shlex
 from dataclasses import dataclass, field
+from typing import Optional
 
 from . import actions as actions_mod
 from . import keymap as keymap_mod
@@ -79,7 +80,10 @@ REFERENCE_GROUPS = [
     ("tab", ("tab",)),
     ("workspace", ("workspace", "worktree")),
     ("agent", ("agent",)),
-    ("session", ("detach", "reload", "settings", "help", "notification", "goto", "toggle_sidebar", "open_notification")),
+    (
+        "session",
+        ("detach", "reload", "settings", "help", "notification", "goto", "toggle_sidebar", "open_notification"),
+    ),
 ]
 
 # The title of each group in the reference view. The groups are how the
@@ -201,8 +205,8 @@ class Layer:
 @dataclass
 class Tree:
     layers: dict = field(default_factory=dict)
-    root: Layer = None
-    reference: Layer = None
+    root: Optional[Layer] = None
+    reference: Optional[Layer] = None
     # The key that opens the reference view, from `reference_key`.
     reference_key: str = ""
     # The key that opens the navigatr, from `navigatr_key`.
@@ -316,10 +320,10 @@ def _check_fields(entries, known, what, path):
         if not isinstance(entry, dict):
             continue
         name = entry.get("id") or entry.get("layer") or ""
-        for field in entry:
-            if field not in known:
+        for setting in entry:
+            if setting not in known:
                 merge_mod.unknown_field(
-                    PLUGIN, path, field, what, name or None
+                    PLUGIN, path, setting, what, name or None
                 )
 
 

@@ -20,13 +20,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
+import live_check  # noqa: E402
+from support import snapshot_of  # noqa: E402
+
 from managr import actions as actions_mod  # noqa: E402
 from managr import keymap as keymap_mod  # noqa: E402
 from managr import navigatr as navigatr_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
-import live_check  # noqa: E402
-from support import snapshot_of  # noqa: E402
 
 
 def space(workspace_id, focused=False):

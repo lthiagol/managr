@@ -29,6 +29,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
+from support import stderr_of  # noqa: E402
+
 from managr import actions as actions_mod  # noqa: E402
 from managr import client as client_mod  # noqa: E402
 from managr import custom as custom_mod  # noqa: E402
@@ -36,7 +38,6 @@ from managr import keymap as km  # noqa: E402
 from managr import merge as merge_mod  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 from managr import visuals as visuals_mod  # noqa: E402
-from support import stderr_of  # noqa: E402
 
 
 class TestTheConfigDir(unittest.TestCase):

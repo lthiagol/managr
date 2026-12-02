@@ -224,6 +224,7 @@ class TestTuiPanes(unittest.TestCase):
         import json
         import shutil
         import tempfile
+
         from managr import tuipopup
 
         for name in sorted(tuipopup.PANES):
@@ -331,6 +332,7 @@ class TestTheCustomTuiPane(unittest.TestCase):
 
     def test_open_pane_with_an_argv_opens_the_generic_pane_and_passes_it(self):
         import json
+
         from managr import tuipopup
 
         client = TestOpeningTheToolsPane.Client([])
@@ -574,7 +576,8 @@ class TestOpeningTheToolsPane(unittest.TestCase):
         )
 
     def test_it_waits_while_the_overlay_still_holds_the_popup(self):
-        from managr import client as client_mod, tuipopup
+        from managr import client as client_mod
+        from managr import tuipopup
 
         busy = client_mod.HerdrError("ui_busy", "busy")
         client = self.Client([busy, busy])
@@ -582,7 +585,8 @@ class TestOpeningTheToolsPane(unittest.TestCase):
         self.assertEqual(len(client.calls), 3)
 
     def test_any_other_refusal_is_final(self):
-        from managr import client as client_mod, tuipopup
+        from managr import client as client_mod
+        from managr import tuipopup
 
         client = self.Client([client_mod.HerdrError("not_found", "no such pane")])
         error = tuipopup.open_pane(client, "managr", "btop", "/w", delay=0)
@@ -593,6 +597,7 @@ class TestOpeningTheToolsPane(unittest.TestCase):
         import shutil
         import tempfile
         from unittest import mock
+
         from managr import tuipopup
 
         state = tempfile.mkdtemp()
@@ -640,9 +645,10 @@ class TestOpeningTheToolsPane(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(state, "launch.log")))
 
     def test_the_log_keeps_the_last_hundred_lines(self):
-        from unittest import mock
         import shutil
         import tempfile
+        from unittest import mock
+
         from managr import tuipopup
 
         state = tempfile.mkdtemp()

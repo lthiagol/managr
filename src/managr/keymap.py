@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+from typing import Optional, Union
 
 from . import tomlite
 
@@ -227,7 +228,7 @@ def pretty_chord(spec: str) -> str:
     return key
 
 
-def split_binding(spec: str, prefix: str):
+def split_binding(spec: Union[str, list], prefix: Union[str, list]):
     """Return (chord, is_direct) for one binding string or list of them."""
     values = spec if isinstance(spec, list) else [spec]
     values = [v for v in values if isinstance(v, str) and v.strip()]
@@ -367,7 +368,7 @@ def load_user_config() -> tuple:
     return overrides, commands, None
 
 
-def build(labels: dict = None) -> Keymap:
+def build(labels: Optional[dict] = None) -> Keymap:
     """Merge every source into one displayable keymap."""
     labels = labels or {}
     warnings = []

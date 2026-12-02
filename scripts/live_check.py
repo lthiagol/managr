@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 # The checks below are about what the user *sees*, and the overlay is
 # coloured, so `visible` strips the colour before anything is searched for.
 from support import run_in_pty, visible  # noqa: E402
+
 from managr import keymap as keymap_mod  # noqa: E402
 from managr import navigatr as navigatr_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402

@@ -462,7 +462,6 @@ surface.run()
         # Keep reading, or the pty buffer fills and the overlay blocks on
         # write -- which is exactly what made the first version of this test
         # hang instead of failing.
-        import threading
 
         def drain():
             while proc.poll() is None:
@@ -500,7 +499,6 @@ surface.run()
         import fcntl
         import struct
         import termios as termios_mod
-        import threading
 
         # The slave stays open here: the line discipline belongs to the pty,
         # and the output queue is how the test sees that the child is

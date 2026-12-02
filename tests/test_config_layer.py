@@ -22,14 +22,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from managr import actions as actions_mod  # noqa: E402
+from support import make_overlay, run_in_pty, screen_of, visible  # noqa: E402
+
 from managr import flags as flags_mod  # noqa: E402
 from managr import keymap as keymap_mod  # noqa: E402
 from managr import merge as merge_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402
 from managr import tomlite as tomlite_mod  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
-from support import make_overlay, run_in_pty, screen_of, visible  # noqa: E402
 
 HERDR_CONFIG = """# my herdr config
 # Missing also shows onboarding.

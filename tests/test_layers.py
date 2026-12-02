@@ -15,8 +15,8 @@ import os
 import re
 import shutil
 import signal
-import tempfile
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -24,15 +24,6 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from managr import actions as actions_mod  # noqa: E402
-from managr import keymap as keymap_mod  # noqa: E402
-from managr import merge as merge_mod  # noqa: E402
-from managr import navigatr as navigatr_mod  # noqa: E402
-from managr import overlay as overlay_mod  # noqa: E402
-from managr import table as table_mod  # noqa: E402
-from managr import tomlite  # noqa: E402
-from managr import tree as tree_mod  # noqa: E402
-from managr import visuals as visuals_mod  # noqa: E402
 from support import (  # noqa: E402
     ANSI,
     after_scroll,
@@ -44,6 +35,16 @@ from support import (  # noqa: E402
     snapshot_of,
     visible,
 )
+
+from managr import actions as actions_mod  # noqa: E402
+from managr import keymap as keymap_mod  # noqa: E402
+from managr import merge as merge_mod  # noqa: E402
+from managr import navigatr as navigatr_mod  # noqa: E402
+from managr import overlay as overlay_mod  # noqa: E402
+from managr import table as table_mod  # noqa: E402
+from managr import tomlite  # noqa: E402
+from managr import tree as tree_mod  # noqa: E402
+from managr import visuals as visuals_mod  # noqa: E402
 
 # The colour runs: the escape sequences that open and close a style.
 STYLE = re.compile(r"\x1b\[([0-9;]*)m")
@@ -6390,7 +6391,7 @@ class TestTheAgentsEntry(unittest.TestCase):
     def test_every_row_in_the_root_has_a_glyph(self):
         # The agents list is a mode, and the root lists it, so it needs a
         # glyph of its own.
-        tree = tree_mod.build(keymap=fake_keymap(), labels={})
+        tree_mod.build(keymap=fake_keymap(), labels={})
         layers = visuals_mod.load_icons().get("layer", {})
         self.assertIn("agents", layers)
 
@@ -7598,7 +7599,7 @@ class TestTheRootSections(unittest.TestCase):
         self.assertIn("btop", line, "the tools are not on one line")
         self.assertIn("yazi", line, "the tools are not on one line")
         self.assertNotIn("split", line, "the cells repeat the split the heading says")
-        heading = next(l for l in body if l.startswith("  tools"))
+        heading = next(row for row in body if row.startswith("  tools"))
         self.assertTrue(heading.rstrip().endswith("shift = in a split"), heading)
 
     def test_the_tools_wrap_onto_further_lines_whole_cells_only(self):
@@ -7615,17 +7616,17 @@ class TestTheRootSections(unittest.TestCase):
     def test_a_split_is_named_in_its_cell_when_it_is_not_the_shifted_key(self):
         self._write('[[tui]]\nname = "yazi"\nkey = "y"\nsplit_key = "Q"\n')
         _, body = self._root(77, tree=self._tree())
-        heading = next(l for l in body if l.startswith("  tools"))
+        heading = next(row for row in body if row.startswith("  tools"))
         self.assertNotIn("shift = in a split", heading)
         line = self._find(body, "l")
         self.assertIn("L split", line)
-        yazi = next(l for l in body if "yazi" in l)
+        yazi = next(row for row in body if "yazi" in row)
         self.assertIn("Q split", yazi)
 
     def test_a_tool_without_a_split_says_nothing_of_one(self):
         self._write('[[tui]]\nname = "btop"\nkey = "b"\nsplit_key = ""\n')
         _, body = self._root(77, tree=self._tree())
-        heading = next(l for l in body if l.startswith("  tools"))
+        heading = next(row for row in body if row.startswith("  tools"))
         self.assertNotIn("shift = in a split", heading)
         # Only btop's own split is missing: lazygit's and yazi's are still said.
         self.assertNotIn("B split", "".join(body))

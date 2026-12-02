@@ -29,7 +29,6 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from managr import actions as actions_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402
 
-
 # The escape sequences a terminal program writes: CSI, OSC and the two-byte
 # ones. The checks look at the text the terminal shows, not at the bytes.
 ANSI = re.compile(

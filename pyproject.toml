@@ -1,0 +1,26 @@
+# Tool configuration only. managr is a Herdr plugin, not a Python package:
+# there is no [project] table, nothing is built or installed from this file,
+# and ruff and mypy are optional dev tools (the Makefile skips them when they
+# are not installed). Runtime is stdlib only, Python 3.9+.
+
+[tool.ruff]
+# 3.9 is the floor (macOS /usr/bin/python3), so ruff must not suggest 3.10+ syntax.
+target-version = "py39"
+# 120 is the smallest length that needs no mass rewrap: 100 flags 37 lines
+# outside verify_claims.py, 110 flags 8, 120 flags one.
+line-length = 120
+
+[tool.ruff.lint]
+# Pinned here so a user's global ruff config cannot widen it.
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# The revert strings are pinned to exact source text; wrapping them is churn
+# with no reader benefit, and a mistake there silently breaks a guard.
+"scripts/verify_claims.py" = ["E501"]
+
+[tool.mypy]
+# mypy 2.x cannot target 3.9; 3.9 compatibility is enforced by `make check`
+# running every suite on /usr/bin/python3.
+python_version = "3.10"
+ignore_missing_imports = true
