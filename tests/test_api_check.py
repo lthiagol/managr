@@ -458,6 +458,7 @@ class TestTheNavigatrSendsWhatTheMapDeclares(unittest.TestCase):
             "navigatr_tabs",
             "navigatr_panes",
             "navigatr_agents",
+            "navigatr_snapshot",
             "navigatr_focus_space",
             "navigatr_focus_tab",
             "navigatr_focus_pane",

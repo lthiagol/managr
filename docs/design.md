@@ -133,12 +133,16 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
   on every return to the root (`esc` out of a navigatr or a layer, or an action
   that leaves the overlay on the root). A render never reads it, for the reason
   the navigatrs give: a render is every keystroke. A read takes the focus (the
-  `pane.current` call the overlay makes after an action) and the four list
-  calls the navigatrs make; it does not add a socket method. The read is also
-  the check an action makes: a workspace or tab that moved since the last check
-  closes the overlay, and the root draws no line. A workspace or tab the open
-  could not name is adopted by the first read instead, since there is nothing
-  to compare it with.
+  `pane.current` call the overlay makes after an action) and the session, which
+  is one `session.snapshot` call: the spaces, tabs, panes and agents at one
+  moment, so the four lists within one view come from one moment. The root
+  and the navigatr it opens each read again when shown, so the session can
+  change between them. A server
+  that predates the method gets the four list calls instead, and the same rows
+  (`navigatr._read_lists`). The read is also the check an action makes: a
+  workspace or tab that moved since the last check closes the overlay, and the
+  root draws no line. A workspace or tab the open could not name is adopted by
+  the first read instead, since there is nothing to compare it with.
 - **The place is the focus at the last read.** The root is not re-read while it
   is open, so a focus move shows when the root is next shown. A move made in a
   navigation layer shows when `esc` returns to the root, because that read
@@ -240,12 +244,18 @@ goes back to the root layer and the overlay stays open. There are two because
   tabs, panes and agents are in the detail region, with the cursor on the
   space or the tab. They are computed from the four lists the plugin already
   has, not from Herdr's `tab_count` and `pane_count`: rows and counts must
-  agree, and the session can change between two round trips.
+  agree. The lists come from one `session.snapshot` read, so a session that
+  changes between two reads cannot split them; on a server that predates the
+  method they are four calls, and the session can change between those.
 - **The two navigatrs can disagree about the number of agents.** The tree
-  folds in the agent a *pane* reports when `agent.list` lacks it (two round
-  trips apart), so a space can say "1 agent" while the agents list shows
-  none. That is the right way round: a place the user cannot go is worse than
-  a count one too high.
+  folds in the agent a *pane* reports when `agent.list` lacks it, so a space
+  can say "1 agent" while the agents list shows none. Within one view the
+  four lists come from one moment, so that gap is the server's own
+  disagreement. Across views it can also be a change: each navigatr reads
+  again when it is opened, so the session can change between `j` and `a`.
+  On the fallback path the calls within one view are two round trips apart,
+  so a change can land between them. That is the right way round: a place
+  the user cannot go is worse than a count one too high.
 - **A pane belongs to the tab it names**, wherever that tab lives. A pane
   whose space and tab disagree is drawn under the tab's space, once, and
   counted there.
@@ -315,8 +325,9 @@ goes back to the root layer and the overlay stays open. There are two because
   under it survived: a tree without its headings is a list, and the agents
   navigatr is the list. The cursor goes to what *matched*.
 - **The data is fetched when the navigatr is opened, not on every render**, so
-  a keystroke costs no round trip. Re-entering fetches again. The four calls
-  are `workspace.list`, `tab.list`, `pane.list` and `agent.list`.
+  a keystroke costs no round trip. Re-entering fetches again. The fetch is one
+  `session.snapshot` call; a server without it gets `workspace.list`,
+  `tab.list`, `pane.list` and `agent.list`.
 - **The jump is a socket call on the row under the cursor.** Parameter names
   were read off the live server: `workspace.focus` takes `workspace_id`,
   `tab.focus` `tab_id`, `pane.focus` `pane_id`, `agent.focus` `target` (the

@@ -114,6 +114,17 @@ class FakeClient:
     """Answers the overlay's reads from SESSION; every write is a no-op."""
 
     def call(self, method, params=None):
+        if method == "session.snapshot":
+            # The four lists in one reply, the way Herdr answers the read.
+            return {"snapshot": {
+                key: SESSION.get(list_method, {}).get(key, [])
+                for key, list_method in (
+                    ("workspaces", "workspace.list"),
+                    ("tabs", "tab.list"),
+                    ("panes", "pane.list"),
+                    ("agents", "agent.list"),
+                )
+            }}
         return SESSION.get(method, {})
 
 

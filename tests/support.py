@@ -59,6 +59,24 @@ def display_width(text):
     return width
 
 
+def snapshot_of(session):
+    """The `session.snapshot` reply that the four list replies in `session` make up.
+
+    A fake holds the session as the four list calls answer it. The navigatrs
+    read it in one call, so a fake answers that call with the same four lists.
+    """
+    snapshot = {}
+    for call in (
+        actions_mod.LIST_WORKSPACES,
+        actions_mod.LIST_ALL_TABS,
+        actions_mod.LIST_PANES,
+        actions_mod.LIST_AGENTS,
+    ):
+        reply = session.get(call.method) or {}
+        snapshot[call.result_key] = reply.get(call.result_key, [])
+    return {"type": "session_snapshot", "snapshot": snapshot}
+
+
 def stderr_of(call, *args, **kwargs):
     """What `call` writes to stderr."""
     buffer = io.StringIO()

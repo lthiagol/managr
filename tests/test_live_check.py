@@ -26,6 +26,7 @@ from managr import navigatr as navigatr_mod  # noqa: E402
 from managr import overlay as overlay_mod  # noqa: E402
 from managr import tree as tree_mod  # noqa: E402
 import live_check  # noqa: E402
+from support import snapshot_of  # noqa: E402
 
 
 def space(workspace_id, focused=False):
@@ -77,6 +78,8 @@ class FakeSession:
         self.session = session_lists
 
     def call(self, method, params=None):
+        if method == "session.snapshot":
+            return snapshot_of(self.session)
         return self.session.get(method, {})
 
 

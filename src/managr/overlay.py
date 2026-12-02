@@ -1910,17 +1910,17 @@ class Overlay:
     def _read_root(self):
         """Read the session for the root: where the focus is, and the agents.
 
-        A read is the focus and the four list calls, made once each time the
-        root is shown: when the overlay opens, and on every return to it. The
-        focus is re-read the way the overlay re-reads it after an action
-        (`Context.refresh`), so the place is the pane that has the focus at
-        this read. The read is also the check an action makes: a workspace or
-        tab that moved since the last check closes the overlay, and then the
-        root draws no context line. The check has to come before the
-        refresh moves the baseline, or a move nothing else checked (an
-        executor that raised after it moved the workspace, a jump that
-        errored after the server applied it) would become the baseline and
-        stay open on the old workspace's keyboard.
+        A read is the focus and the session (one `session.snapshot` call), made
+        once each time the root is shown: when the overlay opens, and on every
+        return to it. The focus is re-read the way the overlay re-reads it
+        after an action (`Context.refresh`), so the place is the pane that has
+        the focus at this read. The read is also the check an action makes: a
+        workspace or tab that moved since the last check closes the overlay, and
+        then the root draws no context line. The check has to come before the
+        refresh moves the baseline, or a move nothing else checked (an executor
+        that raised after it moved the workspace, a jump that errored after the
+        server applied it) would become the baseline and stay open on the old
+        workspace's keyboard.
 
         A workspace or tab the open could not name (None) has nothing to be
         compared with, so the read adopts the place that has the focus and

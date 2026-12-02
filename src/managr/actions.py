@@ -347,6 +347,11 @@ LIST_PLUGINS = Call("plugin.list", {}, result_key="plugins")
 LIST_ALL_TABS = Call("tab.list", {}, result_key="tabs")
 LIST_PANES = Call("pane.list", {}, result_key="panes")
 
+# The four lists in one read. The navigatr and the root take the session from
+# it, so within one view the four lists are one moment; a server without the method gets the four
+# list calls instead (navigatr._read_lists).
+SNAPSHOT = Call("session.snapshot", {}, result_key="snapshot")
+
 FOCUS_SPACE = Call("workspace.focus", {"workspace_id": "$target"})
 FOCUS_TAB = Call("tab.focus", {"tab_id": "$target"})
 FOCUS_PANE = Call("pane.focus", {"pane_id": "$target"})
@@ -383,6 +388,7 @@ EXTRA_CALLS = {
     "navigatr_tabs": LIST_ALL_TABS,
     "navigatr_panes": LIST_PANES,
     "navigatr_agents": LIST_AGENTS,
+    "navigatr_snapshot": SNAPSHOT,
     "navigatr_focus_space": FOCUS_SPACE,
     "navigatr_focus_tab": FOCUS_TAB,
     "navigatr_focus_pane": FOCUS_PANE,

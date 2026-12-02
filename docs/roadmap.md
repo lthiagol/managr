@@ -40,8 +40,6 @@ Open items, roughly in order of value. The reasons behind what exists are in
   pick; `placement` in the manifest is where it would go. It is the obvious
   next experiment, though opening and closing it reflows every pane in the tab
   twice.
-- **A cheaper navigatr fetch.** It makes four list calls on open; a session with
-  many panes makes a big payload, and summary-then-detail would be cheaper.
 
 ## Upstream
 

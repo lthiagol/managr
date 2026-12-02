@@ -41,6 +41,7 @@ from support import (  # noqa: E402
     make_overlay,
     render_raw,
     screen_of,
+    snapshot_of,
     visible,
 )
 
@@ -812,7 +813,7 @@ class TestTuiRun(unittest.TestCase):
         overlay's own, not the action's, so the tests of an action do not count
         them.
         """
-        reads = ("pane.current", "workspace.list", "tab.list", "pane.list", "agent.list")
+        reads = ("pane.current", "session.snapshot", "workspace.list", "tab.list", "pane.list", "agent.list")
         return [call for call in client.calls if call[0] not in reads]
 
     def _read(self, suffix):
@@ -965,15 +966,15 @@ class TestTuiRun(unittest.TestCase):
 
     def test_a_kept_open_root_action_reads_the_session_again(self):
         # The overlay stays on the root after a missing program, so the root is
-        # shown again and read again. Only the four lists are counted: the
+        # shown again and read again. Only the session read is counted: the
         # action's own calls are not the root's read.
         overlay, client = self._overlay()
         overlay._read_root()
-        self.assertEqual(len(_list_reads(client)), 4)
+        self.assertEqual(len(_list_reads(client)), 1)
         with mock.patch.dict(os.environ, {"PATH": self.empty}):
             overlay.handle(overlay_mod.Key("char", "l"))
         self.assertTrue(overlay.running)
-        self.assertEqual(len(_list_reads(client)), 8)
+        self.assertEqual(len(_list_reads(client)), 2)
 
     def test_a_pane_without_a_directory_says_so(self):
         for cwd, key in (("", "l"), (os.path.join(self.dir, "gone"), "b")):
@@ -2892,6 +2893,8 @@ class FakeSession:
         self.calls.append((method, params))
         if self.error is not None:
             raise self.error
+        if method == "session.snapshot":
+            return snapshot_of(self.session)
         return self.session.get(method, {})
 
 
@@ -3116,14 +3119,88 @@ class TestNavigatrTree(NavigatrTestCase):
         self._open(overlay)
         self.assertIn("no workspaces", self._screen(overlay))
 
-    def test_the_four_list_calls_are_the_ones_that_are_made(self):
+    def test_the_session_is_read_in_one_call(self):
         overlay, client = self._overlay()
         self._open(overlay)
         methods = [call[0] for call in client.calls]
-        self.assertEqual(
-            methods,
-            ["workspace.list", "tab.list", "pane.list", "agent.list"],
-        )
+        self.assertEqual(methods, ["session.snapshot"])
+
+
+class TestTheSessionIsReadInOneCall(unittest.TestCase):
+    """The navigatrs and the root take the session from one `session.snapshot` call.
+
+    The four lists were four calls, so a session that changed between two of
+    them could show a tree and an agents list that disagree. One call gives
+    all four at one moment. A server that predates the method is read the old
+    way, and shows the same rows; any other failure is reported, not retried.
+    """
+
+    class Client:
+        def __init__(self, session, snapshot_error=None):
+            self.session = session
+            self.snapshot_error = snapshot_error
+            self.calls = []
+
+        def call(self, method, params=None):
+            self.calls.append((method, params))
+            if method == "session.snapshot":
+                if self.snapshot_error is not None:
+                    raise self.snapshot_error
+                return snapshot_of(self.session)
+            return self.session.get(method, {})
+
+    def _shape(self, navigatr):
+        return [(row.kind, row.label) for row in navigatr.rows]
+
+    def test_a_fetch_is_one_socket_call(self):
+        client = self.Client(SESSION)
+        navigatr = navigatr_mod.fetch(client)
+        self.assertEqual(client.calls, [("session.snapshot", {})])
+        self.assertEqual(navigatr.error, "")
+        self.assertTrue(navigatr.rows, "the snapshot gave no rows")
+
+    def test_the_root_is_read_in_one_call(self):
+        client = self.Client(SESSION)
+        overview = navigatr_mod.overview(client, "w1:p1")
+        self.assertEqual(client.calls, [("session.snapshot", {})])
+        self.assertTrue(overview.places, "the root read gave no summary")
+
+    def test_a_server_without_the_snapshot_gets_the_four_lists_and_the_same_rows(self):
+        from managr.client import HerdrError
+
+        current = navigatr_mod.fetch(self.Client(SESSION))
+        for error in (
+            HerdrError("unknown_method", "no such method: session.snapshot"),
+            HerdrError("invalid_request", "unknown variant `session.snapshot`"),
+        ):
+            client = self.Client(SESSION, snapshot_error=error)
+            navigatr = navigatr_mod.fetch(client)
+            self.assertEqual(
+                [method for method, _ in client.calls],
+                [
+                    "session.snapshot",
+                    "workspace.list",
+                    "tab.list",
+                    "pane.list",
+                    "agent.list",
+                ],
+                str(error),
+            )
+            self.assertEqual(navigatr.error, "", str(error))
+            self.assertEqual(self._shape(navigatr), self._shape(current), str(error))
+
+    def test_a_snapshot_that_fails_for_another_reason_is_reported_and_not_retried(self):
+        from managr.client import HerdrError, HerdrUnavailable
+
+        for error, text in (
+            (HerdrError("internal", "boom"), "boom"),
+            (HerdrUnavailable("no socket"), "herdr unreachable"),
+        ):
+            client = self.Client(SESSION, snapshot_error=error)
+            navigatr = navigatr_mod.fetch(client)
+            self.assertIn(text, navigatr.error, str(error))
+            self.assertEqual(navigatr.rows, [], str(error))
+            self.assertEqual(client.calls, [("session.snapshot", {})], str(error))
 
 
 class TestNavigatrDescriptions(NavigatrTestCase):
@@ -5000,7 +5077,7 @@ class TestNavigatrKeys(NavigatrTestCase):
     def test_the_data_is_fetched_when_the_navigatr_is_opened(self):
         overlay, client = self._overlay()
         self._open(overlay)
-        self.assertEqual(len(client.calls), 4)
+        self.assertEqual(len(client.calls), 1)
 
     def test_the_data_is_not_fetched_on_every_render(self):
         # A render happens on every keystroke. A socket round trip per
@@ -5011,16 +5088,16 @@ class TestNavigatrKeys(NavigatrTestCase):
             self._screen(overlay)
             overlay.handle(overlay_mod.Key("down"))
             self._screen(overlay)
-        self.assertEqual(len(client.calls), 4, "the session was fetched again")
+        self.assertEqual(len(client.calls), 1, "the session was fetched again")
 
     def test_re_entering_the_navigatr_fetches_the_session_again(self):
         overlay, client = self._overlay()
         self._open(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self._open(overlay)
-        # Open, then esc back to the root (which reads the focus and the four
-        # lists), then open again: 4 + 5 + 4.
-        self.assertEqual(len(client.calls), 13)
+        # Open, then esc back to the root (which reads the focus and the
+        # session), then open again: 1 + 2 + 1.
+        self.assertEqual(len(client.calls), 4)
 
     def test_a_failing_list_call_shows_a_message_and_does_not_crash(self):
         from managr.client import HerdrUnavailable
@@ -5599,7 +5676,7 @@ class TestNavigatrRearrange(NavigatrTestCase):
         overlay.handle(overlay_mod.Key("enter"))
         overlay.handle(overlay_mod.Key("char", "k"))
         overlay.handle(overlay_mod.Key("enter"))
-        self.assertGreater(len(client.calls), before + 4)
+        self.assertIn(("session.snapshot", {}), client.calls[before:], "not read after the move")
 
     def test_nothing_is_moved_when_the_rearranging_is_cancelled(self):
         overlay, client = self._overlay(session=self._one_space())
@@ -6018,7 +6095,7 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
     def test_the_data_is_fetched_when_the_list_is_opened(self):
         overlay, client = self._overlay(session=AGENTS_SESSION)
         self._open_agents(overlay)
-        self.assertEqual(len(client.calls), 4)
+        self.assertEqual(len(client.calls), 1)
 
     def test_the_data_is_not_fetched_on_every_render(self):
         overlay, client = self._overlay(session=AGENTS_SESSION)
@@ -6027,16 +6104,16 @@ class TestTheAgentsNavigatr(NavigatrTestCase):
             self._screen(overlay)
             overlay.handle(overlay_mod.Key("down"))
             self._screen(overlay)
-        self.assertEqual(len(client.calls), 4, "the session was fetched again")
+        self.assertEqual(len(client.calls), 1, "the session was fetched again")
 
     def test_re_entering_the_list_fetches_the_session_again(self):
         overlay, client = self._overlay(session=AGENTS_SESSION)
         self._open_agents(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self._open_agents(overlay)
-        # Open, then esc back to the root (which reads the focus and the four
-        # lists), then open again: 4 + 5 + 4.
-        self.assertEqual(len(client.calls), 13)
+        # Open, then esc back to the root (which reads the focus and the
+        # session), then open again: 1 + 2 + 1.
+        self.assertEqual(len(client.calls), 4)
 
     def test_a_failing_list_call_says_so_and_does_not_crash(self):
         from managr.client import HerdrUnavailable
@@ -6317,6 +6394,8 @@ class FakeCurrent:
         self.calls.append((method, params))
         if method == "pane.current":
             return {"pane": self.current}
+        if method == "session.snapshot":
+            return snapshot_of(self.session)
         return self.session.get(method, {})
 
 
@@ -7654,7 +7733,7 @@ def _session(workspaces=None, tabs=None, panes=None, agents=None):
 
 
 # The four lists the root and the navigatrs read from the session.
-LIST_READS = ("workspace.list", "tab.list", "pane.list", "agent.list")
+LIST_READS = ("session.snapshot", "workspace.list", "tab.list", "pane.list", "agent.list")
 
 
 def _list_reads(client):
@@ -7781,16 +7860,16 @@ class TestTheRootContext(NavigatrTestCase):
         self._screen(overlay)
         self.assertEqual(
             [method for method, _ in client.calls],
-            ["pane.current", "workspace.list", "tab.list", "pane.list", "agent.list"],
+            ["pane.current", "session.snapshot"],
         )
 
-        # Going into the navigatr reads its own lists, and coming back to the
-        # root from it reads the root again: it is shown again.
+        # Going into the navigatr reads its own session (1 call), and coming
+        # back to the root from it reads the root again (2 calls): 2 + 1 + 2.
         overlay.handle(overlay_mod.Key("char", "j"))
         overlay.handle(overlay_mod.Key("esc"))
-        self.assertEqual(len(client.calls), 14)
+        self.assertEqual(len(client.calls), 5)
         self._screen(overlay)
-        self.assertEqual(len(client.calls), 14, "rendering read the session again")
+        self.assertEqual(len(client.calls), 5, "rendering read the session again")
 
     def test_a_session_that_cannot_be_read_leaves_the_root_as_it_was(self):
         from managr.client import HerdrUnavailable
@@ -7966,14 +8045,14 @@ class TestTheRootContext(NavigatrTestCase):
         overlay, client = self._overlay(session)
         overlay._read_root()
         overlay.handle(overlay_mod.Key("char", "n"))
-        self.assertEqual(len(_list_reads(client)), 4, "opening a layer read the session")
+        self.assertEqual(len(_list_reads(client)), 1, "opening a layer read the session")
 
         renamed = copy.deepcopy(SESSION["workspace.list"])
         renamed["workspaces"][0]["label"] = "renamed"
         session["workspace.list"] = renamed
         overlay.handle(overlay_mod.Key("esc"))
         self.assertEqual(overlay.layer_id, "root")
-        self.assertEqual(len(_list_reads(client)), 8)
+        self.assertEqual(len(_list_reads(client)), 2)
         self.assertTrue(self._body(overlay)[0].startswith("  renamed › code"))
 
 

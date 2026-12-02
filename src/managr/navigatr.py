@@ -24,8 +24,9 @@ is a singleton session resource in Herdr: only one can be open, and a second
 one fails with `ui_busy`. Our overlay already holds the one popup, so
 opening somebody else's navigatr from inside it cannot work.
 
-The data comes from the live session over the socket API, in four calls:
-`workspace.list`, `tab.list`, `pane.list` and `agent.list`. The tree is
+The data comes from the live session over the socket API, in one call:
+`session.snapshot`, which holds the spaces, tabs, panes and agents at one
+moment. A server that predates it gets the four list calls instead. The tree is
 spaces -> tabs -> panes, and the agent of a pane is folded into the pane's
 row.
 
@@ -39,7 +40,7 @@ import os
 from dataclasses import dataclass, field
 
 from . import actions as actions_mod
-from .client import listing, safe_call
+from .client import HerdrError, failure, listing, safe_call
 
 # The kinds of row in the tree. Each row's socket call is declared in the
 # action map (`actions.FOCUS_*`), and the parameter names are checked there
@@ -282,9 +283,9 @@ def _pane_row(
         if not status:
             status = str(agent.get("agent_status") or "")
     if not names:
-        # The pane may report an agent that the agent list does not hold --
-        # the two lists are two round trips apart. The agent is still there,
-        # and "nothing is dropped" still holds.
+        # The pane may report an agent that the agent list does not hold: the
+        # server's own view, even within one snapshot. The agent is still
+        # there, and "nothing is dropped" still holds.
         name = str(pane.get("agent") or "")
         if name:
             names.append(name)
@@ -392,7 +393,7 @@ def _tab_rows(
 
 
 def build(workspaces, tabs, panes, agents):
-    """The places navigatr's rows, from the four list responses.
+    """The places navigatr's rows, from the four lists of the session.
 
     The tree is spaces -> tabs -> panes, and the agent of a pane is folded
     into the pane's row.
@@ -402,11 +403,10 @@ def build(workspaces, tabs, panes, agents):
     says which agent is in it. The counts are computed from the four lists
     the plugin already has, not from Herdr's own `tab_count` and `pane_count`
     fields: the rows drawn and the counts must agree, and the session can
-    change between two of the four round trips.
+    change between two reads of it.
 
     **Nothing is dropped.** A row that is not shown is a place the user
-    cannot go, and the four calls are four round trips: the session can
-    change between two of them. So:
+    cannot go, and the session can change between two reads of it. So:
 
     - a pane whose tab Herdr did not list is put under its space, with the
       tabs -- a tab closed in between leaves its pane loose;
@@ -661,12 +661,56 @@ def summary(rows, kind=PLACES):
     return "%d spaces · %d panes" % (spaces, panes)
 
 
-def _read_lists(client):
-    """The four lists of the session, or (None, the error) when one call fails.
+def _predates_snapshot(exc):
+    """True when Herdr does not know `session.snapshot`: the read is the four lists.
 
-    It never raises. A list call can fail: the socket can be gone, or the
-    server busy, and the caller decides what to say about it.
+    The recorded schema does not list Herdr's error codes, so this matches the
+    code Herdr would give an unknown method and, failing that, a message that
+    says the method is unknown and names the snapshot. Any other error is a
+    failure of the read itself, and is reported as one.
     """
+    if not isinstance(exc, HerdrError):
+        return False
+    code = str(exc.code).lower()
+    unknown = ("unknown_method", "unsupported_method", "method_not_found")
+    if any(word in code for word in unknown):
+        return True
+    message = str(exc.message).lower()
+    return "snapshot" in message and ("unknown" in message or "unsupported" in message)
+
+
+def _read_lists(client):
+    """The four lists of the session, or (None, the error) when the read fails.
+
+    One `session.snapshot` call gives all four at one moment, so within one
+    view the rows and the counts agree; each view reads again when shown. A server that predates the method gets the
+    four list calls instead, and they can fail one at a time.
+
+    It never raises. A read can fail: the socket can be gone, or the server
+    busy, and the caller decides what to say about it.
+    """
+    try:
+        result = client.call(
+            actions_mod.SNAPSHOT.method,
+            actions_mod.resolve(actions_mod.SNAPSHOT.params),
+        )
+    except Exception as exc:  # noqa: BLE001 - an overlay must not die
+        if not _predates_snapshot(exc):
+            return None, failure(exc, "cannot read the session")
+        return _read_four_lists(client)
+    snapshot = None
+    if isinstance(result, dict):
+        snapshot = result.get(actions_mod.SNAPSHOT.result_key)
+    return [
+        listing(snapshot, actions_mod.LIST_WORKSPACES.result_key),
+        listing(snapshot, actions_mod.LIST_ALL_TABS.result_key),
+        listing(snapshot, actions_mod.LIST_PANES.result_key),
+        listing(snapshot, actions_mod.LIST_AGENTS.result_key),
+    ], ""
+
+
+def _read_four_lists(client):
+    """The four list calls, one after the other: the read before the snapshot."""
     lists = []
     for call in (
         actions_mod.LIST_WORKSPACES,

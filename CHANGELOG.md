@@ -4,6 +4,13 @@ User-facing changes, newest first. There are no releases yet, so entries are
 grouped by date. Internal refactors, tests and docs are left out; `git log`
 has them.
 
+## 2026-12-02
+
+### Changed
+- The navigatrs and the root read the session in one call, so the lists and
+  counts within one view come from one moment; an older Herdr gets the four
+  list calls.
+
 ## 2026-12-01
 
 ### Added

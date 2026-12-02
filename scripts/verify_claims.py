@@ -3728,6 +3728,8 @@ def main():
     check_no_subtitle_guard_is_real()
     check_opens_expanded_guard_is_real()
     check_agents_here_guard_is_real()
+    check_snapshot_one_call_guard_is_real()
+    check_snapshot_fallback_guard_is_real()
 
     # The summary is after the last guard, so it counts them all, and the
     # exit status is the one `make verify-claims` reports.
@@ -4402,6 +4404,47 @@ def check_root_context_drop_guard_is_real():
         )],
         "test_layers.py",
         "the drop of the context line when the workspace does not fit",
+    )
+
+
+def check_snapshot_one_call_guard_is_real():
+    """Read the session in four calls again, not in one snapshot.
+
+    Within one view, the four lists must come from one moment of the session.
+    Four list calls can straddle a change, so a revert to them fails the
+    one-call pin.
+    """
+    check_revert(
+        "a session read in four list calls fails the one-call tests",
+        [(
+            "src/managr/navigatr.py",
+            "    try:\n"
+            "        result = client.call(\n",
+            "    if True:\n"
+            "        return _read_four_lists(client)\n"
+            "    try:\n"
+            "        result = client.call(\n",
+        )],
+        "test_layers.py",
+        "the read of the session in four list calls instead of one snapshot",
+    )
+
+
+def check_snapshot_fallback_guard_is_real():
+    """Report the snapshot's unknown-method error instead of falling back.
+
+    A server that predates session.snapshot must still show the session, from
+    the four list calls. Without the fallback, the navigatr is empty there.
+    """
+    check_revert(
+        "a server without session.snapshot gets an error, not the four lists, and fails the fallback tests",
+        [(
+            "src/managr/navigatr.py",
+            "        return _read_four_lists(client)\n",
+            "        return None, failure(exc, \"cannot read the session\")\n",
+        )],
+        "test_layers.py",
+        "the fallback to the four list calls when the server does not know the snapshot",
     )
 
 

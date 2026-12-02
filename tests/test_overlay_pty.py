@@ -593,31 +593,41 @@ from managr import keymap as keymap_mod, overlay as overlay_mod, tree as tree_mo
 class FakeClient:
     def __init__(self):
         self.calls = []
-    def call(self, method, params=None):
-        self.calls.append((method, params))
-        if method == "workspace.list":
-            return {"workspaces": [
+    def lists(self):
+        return {
+            "workspaces": [
                 {"workspace_id": "w1", "label": "dev", "focused": True},
                 {"workspace_id": "w2", "label": "ops", "focused": False},
-            ]}
-        if method == "tab.list":
-            return {"tabs": [
+            ],
+            "tabs": [
                 {"tab_id": "w1:t1", "label": "code", "focused": True, "workspace_id": "w1"},
                 {"tab_id": "w2:t1", "label": "main", "focused": False, "workspace_id": "w2"},
-            ]}
-        if method == "pane.list":
-            return {"panes": [
+            ],
+            "panes": [
                 {"pane_id": "w1:p1", "focused": True, "workspace_id": "w1",
                  "tab_id": "w1:t1", "agent": "opencode", "agent_status": "idle",
                  "cwd": "/tmp/dev", "terminal_title_stripped": "OC | dev"},
                 {"pane_id": "w2:p1", "focused": False, "workspace_id": "w2",
                  "tab_id": "w2:t1", "cwd": "/tmp/ops", "terminal_title_stripped": "bash"},
-            ]}
-        if method == "agent.list":
-            return {"agents": [
+            ],
+            "agents": [
                 {"agent": "opencode", "agent_status": "idle", "pane_id": "w1:p1",
                  "terminal_title_stripped": "OC | dev"},
-            ]}
+            ],
+        }
+    def call(self, method, params=None):
+        self.calls.append((method, params))
+        lists = self.lists()
+        if method == "session.snapshot":
+            return {"snapshot": lists}
+        if method == "workspace.list":
+            return {"workspaces": lists["workspaces"]}
+        if method == "tab.list":
+            return {"tabs": lists["tabs"]}
+        if method == "pane.list":
+            return {"panes": lists["panes"]}
+        if method == "agent.list":
+            return {"agents": lists["agents"]}
         return {}
 
 km = keymap_mod.Keymap(prefix="C-a", bindings={})
