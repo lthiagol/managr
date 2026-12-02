@@ -3684,6 +3684,7 @@ def main():
     check_root_section_guard_is_real()
     check_shift_note_guard_is_real()
     check_tool_popup_guard_is_real()
+    check_hunk_guards_are_real()
     check_filter_key_taken_guard_is_real()
     check_reference_slash_guard_is_real()
     check_reference_hint_guard_is_real()
@@ -3836,6 +3837,36 @@ def check_tool_popup_guard_is_real():
         )],
         "test_entrypoint.py",
         "the width of the btop popup",
+    )
+
+
+def check_hunk_guards_are_real():
+    """Break what keeps hunk's own popup and its subcommand.
+
+    hunk needs `diff`: its titled pane runs `hunk diff`, so the bundled entry
+    has to be matched by its command, not by its name (else `hunk diff` goes to
+    the generic pane), and `tui hunk` has to run that command (else the pane
+    runs a bare `hunk`, which prints its usage).
+    """
+    check_revert(
+        "a bundled hunk whose command is matched by name alone fails the entrypoint tests",
+        [(
+            "src/managr/tuipopup.py",
+            "    if entry.name in PANES and tuple(entry.command) == COMMANDS[entry.name]:\n",
+            "    if entry.name in PANES and tuple(entry.command) == (entry.name,):\n",
+        )],
+        "test_entrypoint.py",
+        "the bundled command that keeps a tool's own popup",
+    )
+    check_revert(
+        "a titled hunk pane that runs a bare hunk fails the entrypoint tests",
+        [(
+            "bin/managr",
+            "    argv = list(tuipopup.COMMANDS.get(args.name, (args.name,)))\n",
+            "    argv = [args.name]\n",
+        )],
+        "test_entrypoint.py",
+        "the command the titled pane runs",
     )
 
 

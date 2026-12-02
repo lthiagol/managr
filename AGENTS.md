@@ -86,7 +86,7 @@ src/managr/
   navigatr.py       the two navigatrs: the places tree, the agents list,
                     the folds, and the moves
   custom.py         the user's commands and other plugins' actions
-  tuipopup.py       lazygit, btop, yazi each in a popup of their own
+  tuipopup.py       lazygit, btop, yazi and hunk each in a popup of their own
   visuals.py        the theme: the palette, the glyphs, the accent
   merge.py          one merge rule for every user-editable file
   data/             layers.toml, labels.toml, visuals.toml, icons.toml,
@@ -146,7 +146,7 @@ Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
 Each suite is a standalone `tests/test_*.py` script and `make test` runs every
 one, so a new file is picked up.
 
-**`make verify-claims` is a background job.** It runs 221 guards; each
+**`make verify-claims` is a background job.** It runs 223 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
 

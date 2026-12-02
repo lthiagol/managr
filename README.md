@@ -66,6 +66,8 @@ chords shown follow.
 | `j` / `a` (root) | open the places / agents navigatr |
 | `l` `b` `y` (root) | lazygit, btop or yazi in a popup, in the pane's directory |
 | `L` `B` `Y` (root) | the same, in a split to the right |
+| `h` (root) | hunk (`hunk diff`) in a popup, in the pane's directory |
+| `H` (root) | the same, in a split to the right |
 | your `[[tui]]` key | your tool (e.g. gitui) in a popup titled "Tool", in the pane's directory |
 | `?` (root) | every live Herdr binding |
 | `/` | filter by description, key or chord |

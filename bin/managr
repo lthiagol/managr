@@ -5,7 +5,7 @@ Subcommands:
 
     open       open the overlay in a popup (this is what the action runs)
     overlay    run the overlay (this is what the popup runs)
-    tui NAME   run lazygit, btop or yazi (what that tool's popup runs)
+    tui NAME   run lazygit, btop, yazi or hunk (what that tool's popup runs)
     tui-custom run the argv in MANAGR_TUI_ARGV (the generic "Tool" popup)
     launch NAME DIR  open that tool's popup once the overlay has closed
     tree       print the layer tree as text
@@ -141,7 +141,8 @@ def cmd_tui(args):
     cwd = os.environ.get(tuipopup.START_DIR_ENV, "")
     if not cwd or not os.path.isdir(cwd):
         return _fail_and_wait("managr: no start directory for %s" % args.name)
-    program = shutil.which(args.name)
+    argv = list(tuipopup.COMMANDS.get(args.name, (args.name,)))
+    program = shutil.which(argv[0])
     if program is None:
         return _fail_and_wait("managr: %s is not installed" % args.name)
     _default_signals()
@@ -151,7 +152,7 @@ def cmd_tui(args):
         # plugin root the pane runs from. lazygit reads getcwd(), which is why
         # it showed the pane's repository while yazi did not.
         os.environ["PWD"] = cwd
-        os.execv(program, [args.name])
+        os.execv(program, argv)
     except OSError as exc:
         return _fail_and_wait("managr: could not start %s: %s" % (args.name, exc))
 

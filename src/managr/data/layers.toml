@@ -54,7 +54,9 @@ agents_key = "a"
 #            not listed, and the warning says so; so is a key of more than
 #            one character.
 # `name`     what the root calls it.
-# `command`  the program and its arguments, as a list.
+# `command`  the program and its arguments, as a list. A bundled program
+#            keeps its own popup only while its command is the bundled one
+#            (hunk needs `diff`), so a changed command opens in the generic one.
 # `icon`     the glyph's name in the [tui] section of icons.toml (default:
 #            the name).
 # `split_key` the split's key (default: the key, shifted; "" for none).
@@ -81,6 +83,12 @@ key = "y"
 name = "yazi"
 command = ["yazi"]
 icon = "yazi"
+
+[[tui]]
+key = "h"
+name = "hunk"
+command = ["hunk", "diff"]
+icon = "hunk"
 
 # -- layers -----------------------------------------------------------------
 

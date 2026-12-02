@@ -555,13 +555,13 @@ The navigatrs are the one place with colour other than the accent hue.
 
 ## The TUI entries
 
-`l`, `b` and `y` at the root run lazygit, btop and yazi; `L`, `B` and `Y` run
-the same program in a split. They are `[[tui]]` entries in `layers.toml`
+`l`, `b`, `y` and `h` at the root run lazygit, btop, yazi and hunk; `L`, `B`,
+`Y` and `H` run the same program in a split. They are `[[tui]]` entries in `layers.toml`
 (`key`, `name`, `command`, `icon`, `split_key`), and one executor runs all of
 them.
 
 - **Each bundled tool has a popup of its own.** `herdr-plugin.toml` has a
-  `[[panes]]` entry per tool (`tui-lazygit`, `tui-btop`, `tui-yazi`, titled
+  `[[panes]]` entry per tool (`tui-lazygit`, `tui-btop`, `tui-yazi`, `tui-hunk`, titled
   with the tool's name, `bin/managr tui <name>`), because a popup's border
   title is its pane's `title`. A second popup is refused with `ui_busy`, so
   the overlay cannot open the pane while it is open: it closes, and a
@@ -570,7 +570,8 @@ them.
   five seconds until the overlay's popup is gone. The directory travels in
   `env` (`MANAGR_START_DIR`), not `cwd`: the pane's command runs from the
   plugin root and is a relative path. `tui` changes to that directory, sets `PWD` to it (yazi starts from `$PWD`, not `getcwd()`), and
-  `execv`s the tool; a missing tool or directory (or a failed exec) prints
+  `execv`s the tool's bundled command (`tuipopup.COMMANDS`: `hunk diff`, not a
+  bare `hunk`, which prints its usage); a missing tool or directory (or a failed exec) prints
   the message and waits for a key before exiting 1, because the popup closes
   with the process; a tool that quit closes it at once. A launch that cannot
   open the pane posts a `notification.show` and appends a line to
@@ -578,8 +579,8 @@ them.
   no terminal. Opening a popup live is not covered by the tests (it takes the
   keyboard): the manifest, the launcher's call and the overlay's hand-off are.
 - **Every other entry has the generic popup.** An entry whose command is
-  not the bundled `[<name>]` (a user's `[[tui]]`, or a bundled one whose
-  command was changed) cannot use a titled pane, whose command is fixed in
+  not the bundled one (`tuipopup.COMMANDS`; a user's `[[tui]]`, or a bundled
+  one whose command was changed) cannot use a titled pane, whose command is fixed in
   the manifest, and the manifest cannot name a pane per user entry. It opens
   in `tui-custom` (titled "Tool", `bin/managr tui-custom`) the same way:
   `bin/managr launch <name> <dir> --argv <json>`, and the argv travels in

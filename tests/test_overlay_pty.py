@@ -813,7 +813,7 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
         # The fake records where it was started and which process it is.
         # With TUI_WAIT set it waits for a ctrl-c, which it traps and
         # reports, so the test can tell the signal reached the program.
-        for name in ("lazygit", "btop", "yazi"):
+        for name in ("lazygit", "btop", "yazi", "hunk"):
             fake = os.path.join(self.bin, name)
             with open(fake, "w", encoding="utf-8") as handle:
                 handle.write(
@@ -858,7 +858,7 @@ sys.stderr.write("EXIT=" + str(code) + "\n")
             return handle.read().strip()
 
     def test_each_key_runs_its_program_in_the_panes_directory_and_managr_is_gone(self):
-        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi")):
+        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi"), (b"h", "hunk")):
             out, err = self._run([key])
             self.assertIn("TUI-RAN", out, name)
             self.assertEqual(
@@ -927,7 +927,7 @@ class TestTuiPopupPty(TestTuiPty):
         self.assertNotIn("TUI-RAN", out)
 
     def test_each_key_closes_the_overlay_and_asks_for_its_tools_popup(self):
-        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi")):
+        for key, name in ((b"l", "lazygit"), (b"b", "btop"), (b"y", "yazi"), (b"h", "hunk")):
             out, err = self._run([key])
             self.assertEqual(self._read("launch"), "%s|%s" % (name, self.pane_dir))
             self.assertIn("EXIT=0", err, name)

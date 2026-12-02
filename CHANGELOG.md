@@ -4,6 +4,12 @@ User-facing changes, newest first. There are no releases yet, so entries are
 grouped by date. Internal refactors, tests and docs are left out; `git log`
 has them.
 
+## 2026-12-01
+
+### Added
+- hunk as a TUI entry: `h` at the root opens `hunk diff` in a popup titled
+  "hunk", in the focused pane's directory; `H` opens it in a split.
+
 ## 2026-11-30
 
 ### Added

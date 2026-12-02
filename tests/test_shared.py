@@ -196,6 +196,8 @@ class TestTheDeadCode(unittest.TestCase):
         # lazygit is the git branch of Nerd Font v3 (U+F418), as in the
         # user's own starship.toml.
         self.assertEqual(tui["lazygit"], "\uf418")
+        # hunk is nf-oct-diff (U+F440).
+        self.assertEqual(tui["hunk"], "\uf440")
 
 
 class TestTheInternalActions(unittest.TestCase):

@@ -32,10 +32,12 @@ agents = ""
 [tui]
 # The TUI entries of the root, named by the entry's `icon`. Every row in the
 # root has a glyph. Nerd Font v3: lazygit is nf-oct-git_branch (U+F418),
-# btop is nf-fa-tachometer (U+F0E4), yazi is nf-fa-folder_open (U+F07C).
+# btop is nf-fa-tachometer (U+F0E4), yazi is nf-fa-folder_open (U+F07C),
+# hunk is nf-oct-diff (U+F440).
 lazygit = ""
 btop = ""
 yazi = ""
+hunk = ""
 
 [group]
 # One glyph per group in the "all bindings" view.

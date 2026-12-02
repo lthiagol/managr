@@ -132,7 +132,7 @@ class TestEntryPoint(unittest.TestCase):
 class TestTuiPanes(unittest.TestCase):
     """Each bundled TUI has a popup of its own, titled with its name."""
 
-    TOOLS = ("lazygit", "btop", "yazi")
+    TOOLS = ("lazygit", "btop", "yazi", "hunk")
 
     def _panes(self):
         from managr import tomlite
@@ -191,6 +191,29 @@ class TestTuiPanes(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         with open(os.path.join(base, "cwd"), encoding="utf-8") as handle:
             self.assertEqual(handle.read().strip(), os.path.realpath(start))
+
+    def test_the_titled_pane_runs_the_tools_own_command(self):
+        # hunk needs its subcommand: `tui hunk` runs `hunk diff`, not a bare
+        # `hunk`, which prints its usage and exits.
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        bindir = os.path.join(base, "bin")
+        start = os.path.join(base, "project")
+        os.mkdir(bindir)
+        os.mkdir(start)
+        fake = os.path.join(bindir, "hunk")
+        with open(fake, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/argv"\n' % base)
+        os.chmod(fake, 0o755)
+        result = self._tui(
+            "hunk", {"MANAGR_START_DIR": start}, bindir + os.pathsep + os.environ["PATH"]
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(base, "argv"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "diff\n")
 
     def test_the_tool_sees_the_start_directory_in_pwd(self):
         # yazi opens in $PWD, not in getcwd(), and the pane runs from the
@@ -294,6 +317,11 @@ class TestTheCustomTuiPane(unittest.TestCase):
             return actions.Tui(key="k", name=name, command=tuple(command))
 
         self.assertEqual(tuipopup.pane_for(entry("yazi", ["yazi"])), "tui-yazi")
+        self.assertEqual(tuipopup.pane_for(entry("hunk", ["hunk", "diff"])), "tui-hunk")
+        # A bare `hunk` is not the bundled command: the titled pane would run
+        # `hunk diff`, so a changed command goes to the generic pane.
+        self.assertEqual(tuipopup.pane_for(entry("hunk", ["hunk"])), "tui-custom")
+        self.assertEqual(tuipopup.pane_for(entry("hunk", ["hunk", "show"])), "tui-custom")
         self.assertEqual(tuipopup.pane_for(entry("gitui", ["gitui"])), "tui-custom")
         self.assertEqual(
             tuipopup.pane_for(entry("lazygit", ["lazygit", "--debug"])), "tui-custom"

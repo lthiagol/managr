@@ -624,7 +624,7 @@ class TestUserOverride(unittest.TestCase):
     def test_the_root_lists_every_tui_entry_and_its_split(self):
         tree, said = self._build()
         root = self._root(tree)
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
             self.assertEqual(root[key].desc, name)
             self.assertEqual(root[key].action, actions_mod.RUN_TUI)
             self.assertEqual(root[key.upper()].desc, "%s in a split" % name)
@@ -746,7 +746,7 @@ class TestTuiRun(unittest.TestCase):
     replaced by the fake, and the parent reads what it wrote.
     """
 
-    PROGRAMS = ("lazygit", "btop", "yazi")
+    PROGRAMS = ("lazygit", "btop", "yazi", "hunk")
 
     def setUp(self):
         merge_mod._WARNED.clear()
@@ -820,17 +820,22 @@ class TestTuiRun(unittest.TestCase):
             return handle.read()
 
     def test_each_key_hands_the_overlay_over_to_its_program(self):
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+        for key, name, argv in (
+            ("l", "lazygit", ("lazygit",)),
+            ("b", "btop", ("btop",)),
+            ("y", "yazi", ("yazi",)),
+            ("h", "hunk", ("hunk", "diff")),
+        ):
             overlay, client = self._overlay()
             overlay.handle(overlay_mod.Key("char", key))
-            self.assertEqual(overlay._handover.argv, (name,), key)
+            self.assertEqual(overlay._handover.argv, argv, key)
             self.assertEqual(overlay._handover.title, name, key)
             self.assertFalse(overlay.running, "the overlay stayed on after %r" % key)
             # Nothing is drawn or asked of Herdr: there is no next frame.
             self.assertEqual(client.calls, [], key)
 
     def test_the_bundled_programs_name_the_pane_that_runs_them(self):
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
             overlay, _ = self._overlay()
             overlay.handle(overlay_mod.Key("char", key))
             self.assertEqual(overlay._handover.pane, "tui-%s" % name, key)
@@ -844,6 +849,13 @@ class TestTuiRun(unittest.TestCase):
         overlay.handle(overlay_mod.Key("char", "l"))
         self.assertEqual(overlay._handover.pane, "tui-custom")
         self.assertEqual(overlay._handover.argv, ("lazygit", "--debug"))
+
+    def test_a_changed_hunk_command_takes_the_generic_pane(self):
+        self._layers('[[tui]]\nkey = "h"\ncommand = ["hunk", "show"]\n')
+        overlay, _ = self._overlay()
+        overlay.handle(overlay_mod.Key("char", "h"))
+        self.assertEqual(overlay._handover.pane, "tui-custom")
+        self.assertEqual(overlay._handover.argv, ("hunk", "show"))
 
     def test_the_program_runs_in_the_panes_directory(self):
         overlay, _ = self._overlay()
@@ -942,7 +954,7 @@ class TestTuiRun(unittest.TestCase):
         self.assertEqual(written, ["\x1b]2;x2Jyz\x07"])
 
     def test_a_missing_program_says_so_and_the_overlay_stays_open(self):
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi")):
+        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
             overlay, client = self._overlay()
             with mock.patch.dict(os.environ, {"PATH": self.empty}):
                 overlay.handle(overlay_mod.Key("char", key))
@@ -1006,6 +1018,15 @@ class TestTuiRun(unittest.TestCase):
         self.assertEqual(
             self._socket_calls(client)[1],
             ("pane.send_text", {"pane_id": "w1:p9", "text": "yazi 'my dir' '$HOME'\n"}),
+        )
+
+    def test_hunk_splits_with_its_diff_subcommand_typed_in(self):
+        session = {"pane.split": {"pane": {"pane_id": "w1:p9"}}}
+        overlay, client = self._overlay(session=session)
+        overlay.handle(overlay_mod.Key("char", "H"))
+        self.assertEqual(
+            self._socket_calls(client)[1],
+            ("pane.send_text", {"pane_id": "w1:p9", "text": "hunk diff\n"}),
         )
 
     def test_a_split_of_a_missing_program_makes_no_pane(self):
@@ -7471,8 +7492,11 @@ class TestTheRootSections(unittest.TestCase):
 
     def test_the_tools_wrap_onto_further_lines_whole_cells_only(self):
         _, body = self._root(20)
-        cells = [line.strip() for line in body if "lazygit" in line or "btop" in line or "yazi" in line]
-        self.assertEqual(len(cells), 3, "a cell was lost or cut: %r" % cells)
+        cells = [
+            line.strip() for line in body
+            if "lazygit" in line or "btop" in line or "yazi" in line or "hunk" in line
+        ]
+        self.assertEqual(len(cells), 4, "a cell was lost or cut: %r" % cells)
         for cell in cells:
             self.assertNotIn("...", cell)
 
