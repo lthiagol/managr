@@ -28,6 +28,7 @@ The plugin is one directory, so this module is imported from `src/` like the
 rest of it; the manifest cannot say that one plugin depends on another.
 """
 
+import os
 import sys
 
 # The name the diagnostics are prefixed with.
@@ -155,3 +156,13 @@ def merge_records(base, user, known_fields, plugin, path, known_names=None, what
             target[field] = value
     return merged
 
+
+
+def plugin_config_dir():
+    """The plugin config dir, or "" when it is not known.
+
+    The one answer for every reader and writer of the user's files: Herdr
+    sets it for the plugin's own actions. A writer that asked Herdr
+    another way wrote a file the tree, reading only this, never saw.
+    """
+    return os.environ.get("HERDR_PLUGIN_CONFIG_DIR") or ""

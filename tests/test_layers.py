@@ -605,7 +605,7 @@ class TestUserOverride(unittest.TestCase):
         tree = tree_mod.build(keymap=fake_keymap(), labels={})
         overlay = overlay_mod.Overlay(tree, actions_mod.Context(FakePlugins()))
         overlay.handle(overlay_mod.Key("char", "c"))
-        descs = [item.desc for item in tree.layers["custom"].items]
+        descs = [item.desc for item in tree.layers["config"].items]
         self.assertIn("my own item", descs)
         # And the fetched rows are added to them, not put in their place.
         self.assertIn("Open the layered keymap", descs)
@@ -5874,7 +5874,7 @@ class TestTheNavigatrEntry(unittest.TestCase):
         descs = [item.desc for item in tree.root.items]
         self.assertIn("places", descs)
         # After the layers: the root's go-to section is drawn below them.
-        self.assertLess(descs.index("custom"), descs.index("places"))
+        self.assertLess(descs.index("config"), descs.index("places"))
 
     def test_the_navigatr_entry_is_not_a_hint(self):
         # It is not an action Herdr owns, so it is not a hint row either:
@@ -6717,12 +6717,27 @@ class TestCustomLayer(unittest.TestCase):
     def _screen(self, overlay):
         return screen_of(overlay)
 
+    @staticmethod
+    def _entries(overlay):
+        """The custom section's rows: not the flags, not the headings."""
+        return [
+            item for item in overlay.tree.layers["config"].items
+            if not item.heading and not item.action.startswith("flag:")
+        ]
+
+    @staticmethod
+    def _flag_keys(overlay):
+        return [
+            item.key for item in overlay.tree.layers["config"].items
+            if item.action.startswith("flag:") and item.key
+        ]
+
     def test_the_custom_layer_is_reached_from_the_root(self):
         overlay, _ = self._overlay()
         keys = [item.key for item in overlay.tree.root.items]
         self.assertIn("c", keys, "the root does not bind the custom layer")
         self._open(overlay)
-        self.assertEqual(overlay.layer_id, "custom")
+        self.assertEqual(overlay.layer_id, "config")
 
     def test_the_layer_lists_the_users_commands(self):
         overlay, _ = self._overlay(custom=[self._command()])
@@ -7078,7 +7093,7 @@ class TestCustomLayer(unittest.TestCase):
         self._open(overlay)
         overlay.handle(overlay_mod.Key("esc"))
         self._open(overlay)
-        descs = [item.desc for item in overlay.tree.layers["custom"].items]
+        descs = [item.desc for item in overlay.tree.layers["config"].items]
         self.assertEqual(descs.count("Open the layered keymap"), 1)
 
     def test_the_list_is_not_fetched_on_every_render(self):
@@ -7176,9 +7191,9 @@ class TestCustomLayer(unittest.TestCase):
         overlay, _ = self._overlay(results=results, rows=10)
         self._open(overlay)
         screen = self._screen(overlay)
-        # The custom layer is on screen: the position is the layer's, not
+        # The config layer is on screen: the position is the layer's, not
         # the root's.
-        self.assertIn("Action number 00", screen)
+        self.assertIn("lazygit", screen)
         self.assertRegex(screen, r"\d+/\d+")
 
     def test_nothing_at_all_says_so(self):
@@ -7202,7 +7217,7 @@ class TestCustomLayer(unittest.TestCase):
         overlay, _ = self._overlay(results=results)
         self._open(overlay)
         screen = self._screen(overlay)
-        descs = [item.desc for item in overlay.tree.layers["custom"].items]
+        descs = [item.desc for item in overlay.tree.layers["config"].items]
         self.assertNotIn("Print the keybinding hint line", descs)
         # The reason is reported: a row that is not shown is a thing the
         # user cannot find.
@@ -7223,7 +7238,7 @@ class TestCustomLayer(unittest.TestCase):
         overlay, _ = self._overlay(results=results)
         self._open(overlay)
         screen = self._screen(overlay)
-        descs = [item.desc for item in overlay.tree.layers["custom"].items]
+        descs = [item.desc for item in overlay.tree.layers["config"].items]
         self.assertNotIn("Only on another platform", descs)
         self.assertIn("left out", screen)
 
@@ -7246,12 +7261,12 @@ class TestCustomLayer(unittest.TestCase):
         # another key, or pressing "a" runs the plugin action and not the
         # user's item.
         overlay, _ = self._overlay()
-        layer = overlay.tree.layers["custom"]
+        layer = overlay.tree.layers["config"]
         layer.items.append(
-            tree_mod.Item(key="a", desc="my own item", action="zoom", layer="custom")
+            tree_mod.Item(key="a", desc="my own item", action="zoom", layer="config")
         )
         self._open(overlay)
-        items = overlay.tree.layers["custom"].items
+        items = overlay.tree.layers["config"].items
         mine = [item for item in items if item.desc == "my own item"]
         self.assertEqual(len(mine), 1)
         self.assertEqual(mine[0].key, "a")
@@ -7288,15 +7303,16 @@ class TestCustomLayer(unittest.TestCase):
         }
         overlay, _ = self._overlay(results=results)
         self._open(overlay)
-        items = overlay.tree.layers["custom"].items
+        items = self._entries(overlay)
+        flag_keys = self._flag_keys(overlay)
         self.assertEqual(len(items), len(custom_mod.ENTRY_KEYS) + extra)
         keys = [item.key for item in items]
-        # Every key that is there is unique.
+        # Every key that is there is unique, and none is a flag's.
         given = [key for key in keys if key]
-        self.assertEqual(len(set(given)), len(given), "a key is used twice")
-        self.assertEqual(len(given), len(custom_mod.ENTRY_KEYS))
+        self.assertEqual(len(set(given + flag_keys)), len(given) + len(flag_keys), "a key is used twice")
+        self.assertEqual(len(given), len(custom_mod.ENTRY_KEYS) - len(flag_keys))
         # And the entries past the pool have no key at all.
-        self.assertEqual(len([key for key in keys if not key]), extra)
+        self.assertEqual(len([key for key in keys if not key]), extra + len(flag_keys))
 
     def test_the_entries_past_the_pool_are_said_so(self):
         # They are listed -- the filter finds them -- but no key runs
@@ -7321,12 +7337,12 @@ class TestCustomLayer(unittest.TestCase):
         self._open(overlay)
         screen = self._screen(overlay)
         self.assertIn("have no key", screen)
-        self.assertIn("%d entries" % extra, screen)
+        self.assertIn("%d entries" % (extra + len(self._flag_keys(overlay))), screen)
 
     def test_every_entry_runs_an_action_from_the_map(self):
         overlay, _ = self._overlay(custom=[self._command(kind="shell")])
         self._open(overlay)
-        items = overlay.tree.layers["custom"].items
+        items = self._entries(overlay)
         self.assertTrue(items)
         for item in items:
             self.assertIn(item.action, actions_mod.EXECUTORS, item.action)
@@ -7525,7 +7541,7 @@ class TestTheRootSections(unittest.TestCase):
             "w": "create, rename, close and switch",
             "t": "create, rename, close, switch",
             "s": "config, notifications",
-            "c": "your own commands",
+            "c": "tools, Herdr settings",
         }
         for key, text in expected.items():
             line = self._find(body, key)

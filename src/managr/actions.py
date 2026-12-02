@@ -768,6 +768,8 @@ class Tui:
     icon: str = ""
     # The key that runs it in a split. Empty when the root does not list it.
     split_key: str = ""
+    # False when the config layer turned it off: the root does not list it.
+    enabled: bool = True
 
 
 @dataclass

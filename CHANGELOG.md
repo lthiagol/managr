@@ -7,10 +7,22 @@ has them.
 ## 2026-12-02
 
 ### Added
+- `c` opens the **config** layer: on/off flags toggled in place, the overlay
+  staying open. **tools** turns each root program (lazygit, btop, yazi, hunk,
+  lazydocker, and your own `[[tui]]` entries) on or off; off hides its key and
+  its split key, saved as `enabled = false` in your `layers.toml`. **herdr**
+  toggles sound, the theme following the terminal, the collapsed sidebar
+  (hidden/compact) and onboarding in Herdr's `config.toml`, one line each, and
+  reloads the config; a failed reload is shown. An edit keeps the line's
+  comment and the file's line endings; a setting written as a dotted key, an
+  inline table or a quoted key is left alone, with a word to change it by hand.
 - lazydocker as a TUI entry: `d` at the root opens `lazydocker` in a popup
   titled "lazydocker", in the focused pane's directory; `D` opens it in a split.
 
 ### Changed
+- The custom layer is now the **custom** section of the config layer. A layer
+  or item in your `layers.toml` that names `custom` is read as `config`, with a
+  warning.
 - The navigatrs and the root read the session in one call, so the lists and
   counts within one view come from one moment; an older Herdr gets the four
   list calls.

@@ -280,8 +280,8 @@ class TestLayerGlyphs(unittest.TestCase):
         for layer_id in layers:
             self.assertTrue(icons.get(layer_id), "the layer %r has no glyph" % layer_id)
 
-    def test_the_custom_layer_has_a_glyph(self):
-        self.assertTrue(visuals_mod.load_icons()["layer"].get("custom"))
+    def test_the_config_layer_has_a_glyph(self):
+        self.assertTrue(visuals_mod.load_icons()["layer"].get("config"))
 
 
 class TestGlyphWidth(unittest.TestCase):

@@ -39,7 +39,13 @@ KNOWN_ITEM_FIELDS = ("layer", "key", "action", "desc", "keep", "value")
 KNOWN_SETTINGS = ("reference_key", "navigatr_key", "agents_key")
 
 # The fields a `[[tui]]` entry may carry.
-KNOWN_TUI_FIELDS = ("key", "name", "command", "icon", "split_key")
+KNOWN_TUI_FIELDS = ("key", "name", "command", "icon", "split_key", "enabled")
+
+# The config layer. Its id was "custom" before the layer grew the flags, and
+# a user's `layers.toml` that names the old id is read as the new one: a
+# user who overrode the layer must not lose it in silence.
+CONFIG_LAYER = "config"
+LEGACY_LAYER_IDS = ("custom",)
 
 # The action that opens the navigatr.
 #
@@ -86,6 +92,9 @@ GROUP_TITLES = {
     "session": "session",
     "other": "other",
     "custom": "custom commands",
+    # The sections of the config layer.
+    "tools": "tools",
+    "herdr": "herdr",
 }
 
 
@@ -160,6 +169,9 @@ class Item:
     def executable(self) -> bool:
         if self.is_layer or self.is_mode:
             return True
+        # A flag of the config layer is the overlay's own: it edits a file.
+        if self.action.startswith("flag:"):
+            return True
         return self.action in actions_mod.EXECUTORS
 
     @property
@@ -201,10 +213,15 @@ class Tree:
     # empty when the root does not list that one: a key nothing lists is a
     # key that does nothing.
     tui: list = field(default_factory=list)
-    # The keymap the tree was built from. The custom layer needs it: the
+    # The keymap the tree was built from. The config layer needs it: the
     # user's own `[[keys.command]]` entries are in it, and they are rows
     # of that layer.
     keymap: object = None
+    # Every TUI entry, the ones turned off too: the config layer lists
+    # them all, so one that is off can be turned on again.
+    tools: list = field(default_factory=list)
+    # What `build` was called with, so a toggle can build the tree again.
+    build_args: dict = field(default_factory=dict)
 
     def tui_entry(self, name):
         """The first TUI entry the root lists under this name, or None."""
@@ -278,7 +295,7 @@ def default_definition_path():
     A `layers.toml` in the plugin config dir wins over the bundled one, so a
     user can add their own layers without editing the plugin.
     """
-    config_dir = os.environ.get("HERDR_PLUGIN_CONFIG_DIR")
+    config_dir = merge_mod.plugin_config_dir()
     if config_dir:
         candidate = os.path.join(config_dir, "layers.toml")
         if os.path.exists(candidate):
@@ -390,7 +407,7 @@ def build(keymap=None, definition_path=None, labels=None):
 
     user_data = {}
     if user_path and os.path.exists(user_path):
-        user_data = _load_definition(user_path)
+        user_data = _alias_legacy_layers(_load_definition(user_path), user_path)
         _check_fields(user_data.get("layer"), KNOWN_LAYER_FIELDS, "layer", user_path)
         _check_fields(user_data.get("item"), KNOWN_ITEM_FIELDS, "item", user_path)
         user_layers, user_order, user_items = _parse(user_data, keymap, labels)
@@ -545,6 +562,10 @@ def build(keymap=None, definition_path=None, labels=None):
     )
     listed_tui = []
     for entry in tui:
+        if not entry.enabled:
+            # Turned off in the config layer: neither key is listed, and
+            # neither is claimed, so another entry may have them.
+            continue
         # The row's value is the entry's place in `listed_tui`, not its
         # name: two entries may end up with one name, and the key a row
         # was drawn for has to run the program that row says.
@@ -591,7 +612,27 @@ def build(keymap=None, definition_path=None, labels=None):
         agents_key=agents_key or "",
         tui=listed_tui,
         keymap=keymap,
+        tools=tui,
+        build_args={"definition_path": definition_path, "labels": labels},
     )
+
+
+def _alias_legacy_layers(data, path):
+    """The user's file with the old id of the config layer read as the new.
+
+    The layer was called "custom" until it grew the flags. A user's
+    `[[layer]]` or `[[item]]` that names the old id is read as the config
+    layer, with a word, so the override keeps working.
+    """
+    for table, field_name in (("layer", "id"), ("item", "layer")):
+        for entry in data.get(table) or []:
+            if isinstance(entry, dict) and entry.get(field_name) in LEGACY_LAYER_IDS:
+                _warn_once(
+                    "the layer %r in %s is now called %r; reading it as that"
+                    % (entry[field_name], path, CONFIG_LAYER)
+                )
+                entry[field_name] = CONFIG_LAYER
+    return data
 
 
 def _mode_entry(root, taken, key, desc, action, owner, reserved=(), value=""):
@@ -707,6 +748,13 @@ def _merge_tui(bundled, user, path):
             split_key = key.upper() if len(key) == 1 and key.upper() != key else ""
         icon = fields.get("icon")
         entry_name = str(fields.get("name") or key)
+        enabled = fields.get("enabled", True)
+        if not isinstance(enabled, bool):
+            _warn_once(
+                "the tui entry %r in %s has enabled = %r, which is not true or "
+                "false; leaving it on" % (entry_name, path, enabled)
+            )
+            enabled = True
         out.append(
             actions_mod.Tui(
                 key=key,
@@ -714,6 +762,7 @@ def _merge_tui(bundled, user, path):
                 command=tuple(command),
                 icon=icon if isinstance(icon, str) and icon else entry_name,
                 split_key=split_key,
+                enabled=enabled,
             )
         )
     return out

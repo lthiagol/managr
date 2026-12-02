@@ -3051,20 +3051,20 @@ def check_shell_context_guard_is_real():
 
 
 def check_layer_glyph_guard_is_real():
-    """Take the custom layer's glyph away.
+    """Take the config layer's glyph away.
 
-    Every other layer row in the root has one, and the custom layer's
-    row is the only one without it.
+    Every layer row in the root has one; the config layer (once "custom")
+    used to be the only one without it.
     """
     check_revert(
         "a layer without a glyph fails the visual tests",
         [(
             "src/managr/data/icons.toml",
-            "custom = \"\uea85\"\n",
+            "config = \"\uf013\"\n",
             "",
         )],
         "test_visuals.py",
-        "the custom layer's glyph",
+        "the config layer's glyph",
     )
 
 
@@ -3143,8 +3143,8 @@ def check_custom_items_guard_is_real():
         "a custom layer that drops the user's items fails the layer tests",
         [(
             "src/managr/overlay.py",
-            "        layer.items = list(self.custom_base_items) + [\n",
-            "        layer.items = [\n",
+            "        custom_rows = list(self.custom_base_items) + [\n",
+            "        custom_rows = [\n",
         )],
         "test_layers.py",
         "the user's items for the custom layer",
@@ -3516,6 +3516,12 @@ def check_agents_here_guard_is_real():
 def main():
     print("independent verification of the fixes, by breaking the code")
     check_multikey()
+    check_flag_one_line_guard_is_real()
+    check_disabled_tool_guard_is_real()
+    check_flag_reload_guard_is_real()
+    check_new_table_placement_guard_is_real()
+    check_foreign_form_guard_is_real()
+    check_multiline_array_guard_is_real()
     check_keep_open()
     check_restore_guard_is_real()
     check_crlf_guard_is_real()
@@ -4445,6 +4451,119 @@ def check_snapshot_fallback_guard_is_real():
         )],
         "test_layers.py",
         "the fallback to the four list calls when the server does not know the snapshot",
+    )
+
+
+def check_flag_one_line_guard_is_real():
+    """Look for a flag's key in the whole file, not in its own table.
+
+    A key name is not unique in Herdr's config: `enabled` is in more than
+    one table. A mutator that finds the first one edits a line that is not
+    its own, and the user's setting is changed behind their back.
+    """
+    check_revert(
+        "a flag that edits a line outside its own table fails the config layer tests",
+        [(
+            "src/managr/flags.py",
+            "def _key_line(lines, region, key):\n"
+            "    start, end = _body(region)\n",
+            "def _key_line(lines, region, key):\n"
+            "    start, end = 0, len(lines)\n",
+        )],
+        "test_config_layer.py",
+        "the flag's search for its key within its own table",
+    )
+
+
+def check_disabled_tool_guard_is_real():
+    """List a tool the config layer turned off.
+
+    `enabled = false` is written, and the root has to stop listing the
+    entry and its split key, or the toggle did nothing the user can see.
+    """
+    check_revert(
+        "a root that lists a disabled tool fails the config layer tests",
+        [(
+            "src/managr/tree.py",
+            "        if not entry.enabled:\n",
+            "        if False:\n",
+        )],
+        "test_config_layer.py",
+        "the root's skip of a disabled tool",
+    )
+
+
+def check_flag_reload_guard_is_real():
+    """Write a Herdr flag and never reload the config.
+
+    The file is written, and without the reload the setting is not live:
+    the row says one thing and Herdr does another.
+    """
+    check_revert(
+        "a Herdr flag written without a reload fails the config layer tests",
+        [(
+            "src/managr/overlay.py",
+            "        result, problem = safe_call(\n"
+            "            self.context.client, \"server.reload_config\", {}, \"cannot reload the config\"\n"
+            "        )\n",
+            "        result, problem = None, \"\"\n",
+        )],
+        "test_config_layer.py",
+        "the config reload after a Herdr flag is written",
+    )
+
+
+def check_new_table_placement_guard_is_real():
+    """Put a new table after the parent's last key it recognises.
+
+    A dotted or quoted key after it falls under the new header and changes
+    meaning: `toast.delivery` under `[ui]` becomes `ui.sound.toast.delivery`.
+    """
+    check_revert(
+        "a table inserted inside its parent's body fails the config layer tests",
+        [(
+            "src/managr/flags.py",
+            "                at = _region_end(lines, region)\n",
+            "                at = _last_value_line(lines, region)\n",
+        )],
+        "test_config_layer.py",
+        "the new table's place after its parent's whole body",
+    )
+
+
+def check_foreign_form_guard_is_real():
+    """Toggle a setting spelled as a dotted key or an inline table.
+
+    The edit adds a second definition of the table; on 3.9 nothing else
+    sees it, and Herdr's config.toml is written as invalid TOML.
+    """
+    check_revert(
+        "a toggle of a setting in a form the editor does not own fails the config layer tests",
+        [(
+            "src/managr/flags.py",
+            "    if foreign_form(before, flag.table, flag.name):\n",
+            "    if False:\n",
+        )],
+        "test_config_layer.py",
+        "the refusal of a setting in a form the editor does not own",
+    )
+
+
+def check_multiline_array_guard_is_real():
+    """End a multi-line array on its first element line.
+
+    The lines after it are reported as not key/value pairs, and every
+    toggle of that file is refused.
+    """
+    check_revert(
+        "a structural check that ends an array on `\"a\",` fails the config layer tests",
+        [(
+            "src/managr/tomlite.py",
+            "            depth += bracket_depth(line)\n",
+            "            depth = 0\n",
+        )],
+        "test_config_layer.py",
+        "the structural check's bracket depth over a multi-line array",
     )
 
 

@@ -122,11 +122,26 @@ done, idle, unknown.
 `1`–`9` aim at an agent and `enter` jumps to it. `/` searches the agent's name,
 space, tab and title.
 
-## Custom: your commands and other plugins
+## Config: flags, your commands and other plugins
 
-`c` opens the things that are yours rather than Managr's:
+`c` opens the config layer. Its first two sections are on/off flags: press a
+row's key and it flips at once, with the overlay left open.
 
-<img src="docs/screenshots/custom.svg" alt="The custom layer: your own commands and other plugins' actions" width="696">
+- **tools**: one flag per program the root runs (lazygit, btop, yazi, hunk,
+  lazydocker, and any `[[tui]]` of your own). Off hides its key and its split
+  key from the root. It is saved as `enabled = false` on that `[[tui]]` entry
+  in your `layers.toml` in the plugin config dir (`herdr plugin config-dir
+  managr`); the file is created if missing, and nothing else in it changes.
+- **herdr**: `S` sound (`ui.sound.enabled`), `T` theme follows the terminal
+  (`theme.auto_switch`), `B` collapsed sidebar (`ui.sidebar_collapsed_mode`,
+  hidden or compact), `O` onboarding. Each toggle edits that one line of
+  Herdr's `config.toml` (or adds it, and its table) and reloads the config. If
+  the reload fails, the overlay says so. A file that would not pass the TOML
+  checks after the edit is left untouched.
+
+The **custom** section holds the things that are yours rather than Managr's:
+
+<img src="docs/screenshots/custom.svg" alt="The config layer's custom section: your own commands and other plugins' actions" width="696">
 
 - **Every installed plugin's actions**, read from Herdr when the layer opens.
   A plugin you install shows up here with no setup. Pressing its key starts the

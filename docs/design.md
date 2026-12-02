@@ -8,7 +8,7 @@ Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
 [scroll and filter](#scroll-and-filter) ·
 [the root's context line](#the-roots-context-line) · [the navigatrs](#the-navigatrs) ·
 [folds](#folds) · [rearranging](#rearranging) ·
-[the custom layer](#the-custom-layer) · [the action map](#the-action-map) ·
+[the config layer](#the-config-layer) · [the custom section](#the-custom-layer) · [the action map](#the-action-map) ·
 [the look and the palette](#the-look-and-the-palette) ·
 [the binding and the trigger](#the-binding-and-the-trigger) ·
 [the TUI entries](#the-tui-entries)
@@ -395,10 +395,44 @@ again puts it down on the row under the cursor; `esc` leaves.
   pane that moved is not where it was, and the overlay closes if its space or
   tab is gone, like after any action.
 
+## The config layer
+
+`c` at the root opens it (layer id `config`; it was `custom`, and a user's
+`[[layer]]` or `[[item]]` naming `custom` is read as `config` with a warning,
+so an override is not lost). Three sections: **tools**, **herdr**, **custom**.
+No editor: every row in the first two is an on/off flag, toggled in place
+(`keep` semantics; the row's chord column is its state).
+
+- **tools** writes `enabled = false|true` on the tool's `[[tui]]` entry in the
+  user's `layers.toml` (`$HERDR_PLUGIN_CONFIG_DIR`), found by `name` (or `key`
+  for an unnamed entry), or appends `[[tui]] name = ... enabled = ...`, which
+  the merge lays over the bundled entry. `enabled` is a known `[[tui]]` field
+  (default true); off skips the entry before its keys are claimed, so neither
+  key is listed. The tree is built again after the write, so the root changes
+  at once.
+- **herdr** writes one of four keys in Herdr's `config.toml`:
+  `ui.sound.enabled`, `theme.auto_switch`, `ui.sidebar_collapsed_mode`
+  (`hidden`/`compact`, the only two values 0.9.5 accepts) and top-level
+  `onboarding`, then calls `server.reload_config`. A status other than
+  `applied`, or a failed call, is shown with the diagnostics. Absent keys show
+  the assumed Herdr defaults: sound on, auto_switch off, compact, onboarding on.
+- **One line, checked.** `flags.py` edits only the key's line within its own
+  table, adds it after the table's last key (after a multi-line value), or adds
+  the table after its parent (or at the end). The result must pass
+  `toml_problems` (tomllib where present, plus `tomlite.check_strict`; the
+  installer shares it), read back the intended value, and differ from the
+  original only by that line (or the few lines of a new table). Otherwise the
+  file is left as it was. Why: these are files the user edits by hand, and a
+  toggle that rewrote them would lose comments and ordering.
+- **Keys:** Herdr's flags are fixed uppercase (`S T B O`); a tool keeps its
+  root key when free, else takes the next free one; the custom entries take
+  what is left.
+
 ## The custom layer
 
-`c` at the root opens it. Its rows are not in `layers.toml`: they are the
-user's `[[keys.command]]` entries and every installed plugin's actions.
+The custom section of the config layer. Its rows are not in `layers.toml`:
+they are the user's `[[keys.command]]` entries and every installed plugin's
+actions.
 
 - **Rows are fetched when the layer is opened, not on every render**
   (`plugin.action.list`, `plugin.list` for which plugins are enabled).

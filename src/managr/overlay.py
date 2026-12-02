@@ -62,9 +62,11 @@ from . import table
 from . import visuals as visuals_mod
 from . import navigatr as navigatr_mod
 from . import custom as custom_mod
+from . import flags as flags_mod
 from . import tree as tree_mod
 from . import tuipopup
-from .client import failure
+from .client import failure, safe_call
+from .keymap import user_config_path as keymap_path
 from .table import truncate
 
 # The escape sequences, as bytes: what a read from the terminal returns.
@@ -618,6 +620,12 @@ class Overlay:
         # The items the tree had for the custom layer, kept: the rows that
         # are fetched are added to them, not put in their place.
         self.custom_base_items = None
+        # The last fetch of the plugins' actions, kept: a toggle rebuilds the
+        # layer's rows without a round trip.
+        self.custom_fetch = None
+        # How many of the layer's rows are the user's commands and the
+        # plugins' actions: the layer says so when there are none.
+        self.custom_count = 0
         # What the last render showed, so the frame can say where we are.
         self._view_total = 0
         self._view_budget = 0
@@ -2091,9 +2099,9 @@ class Overlay:
             lines.append(
                 self._line(self.custom_error, self.palette.err, inner, outside=True)
             )
-        elif not items and not self._query():
-            # Nothing at all: say so plainly, rather than showing an empty
-            # box that looks like a broken overlay.
+        elif not self.custom_count and not self._query():
+            # No commands and no actions: say so plainly, rather than a
+            # section that is simply missing.
             lines.append(
                 self._line(
                     "no custom commands and no plugin actions", self.palette.err, inner
@@ -2879,6 +2887,12 @@ class Overlay:
             self.input_item = item
             return
 
+        if item.action in (flags_mod.TOOL_FLAG, flags_mod.HERDR_FLAG):
+            # A flag is toggled in place: the overlay stays open and the
+            # row shows the new state at once.
+            self._toggle(item)
+            return
+
         # The custom layer's rows are not keymap actions: the overlay says
         # which entry the key stands for, and the action map runs it.
         if item.action in (actions_mod.RUN_TUI, actions_mod.RUN_TUI_SPLIT):
@@ -3424,32 +3438,37 @@ class Overlay:
         if layer_id == custom_mod.LAYER_ID:
             self._open_custom()
 
-    def _open_custom(self):
-        """Fill the custom layer with the user's commands and the plugins' actions.
+    def _open_custom(self, refetch=True):
+        """Fill the config layer: the flags, then the commands and actions.
 
         The plugins' actions are fetched here, not on every render: a render
         happens on every keystroke, and a socket round trip per keystroke
         would make the overlay feel like it is lagging. Entering the layer
         again fetches them again, so the list is never staler than the last
-        visit -- the same rule the navigatr follows.
+        visit -- the same rule the navigatr follows. A toggle fills the layer
+        again from the last fetch (`refetch=False`).
         """
         layer = self.tree.layers.get(custom_mod.LAYER_ID)
         if layer is None:
             return
-        plugin_actions, plugins, error = custom_mod.fetch(self.context.client)
+        if refetch or self.custom_fetch is None:
+            self.custom_fetch = custom_mod.fetch(self.context.client)
+        plugin_actions, plugins, error = self.custom_fetch
         if self.custom_base_items is None:
             # The items the tree had for this layer, kept: a user who gave
             # the layer items of their own keeps them.
             self.custom_base_items = list(layer.items)
-        # The keys of the user's own items are theirs: an entry must not be
-        # given one, or two rows answer to the same key.
+        taken = set(item.key for item in self.custom_base_items if item.key)
+        flag_rows = self._flag_items(taken)
+        # The keys of the flags and of the user's own items are theirs: an
+        # entry must not be given one, or two rows answer to the same key.
         entries, skipped = custom_mod.build(
             self.tree.keymap,
             plugin_actions,
             plugins,
-            taken=[item.key for item in self.custom_base_items],
+            taken=sorted(taken),
         )
-        layer.items = list(self.custom_base_items) + [
+        custom_rows = list(self.custom_base_items) + [
             tree_mod.Item(
                 key=entry.key,
                 desc=entry.desc,
@@ -3460,10 +3479,123 @@ class Overlay:
             )
             for entry in entries
         ]
+        if custom_rows:
+            custom_rows.insert(0, self._section("custom"))
+        layer.items = flag_rows + custom_rows
         self.custom_entries = {entry.key: entry for entry in entries if entry.key}
+        self.custom_count = len(entries)
         self.custom_error = error
         self.custom_skipped = skipped
         self.custom_unkeyed = len(custom_mod.unkeyed(entries))
+
+    @staticmethod
+    def _section(group):
+        """The heading of a section of the config layer."""
+        item = tree_mod._group_heading(group)
+        item.layer = custom_mod.LAYER_ID
+        return item
+
+    def _flag_items(self, taken):
+        """The config layer's flag rows: the tools, then Herdr's settings.
+
+        Each row's chord column is its state, so a toggle is seen at once.
+        The keys are added to `taken`. Herdr's settings have fixed uppercase
+        keys; a tool keeps its root key when it is free here, and takes the
+        next free key when not.
+        """
+        herdr_rows = []
+        states = flags_mod.read_herdr(keymap_path())
+        for flag in flags_mod.HERDR_FLAGS:
+            if flag.key in taken:
+                continue
+            taken.add(flag.key)
+            herdr_rows.append(
+                tree_mod.Item(
+                    key=flag.key, desc=flag.desc, action=flags_mod.HERDR_FLAG,
+                    layer=custom_mod.LAYER_ID, value=flag.id, keep=True,
+                    chord=flags_mod.state_text(states[flag.id]),
+                )
+            )
+        tools = []
+        for place, entry in enumerate(self.tree.tools):
+            key = entry.key if len(entry.key) == 1 and entry.key not in taken else ""
+            if not key:
+                key = custom_mod.key_for(0, taken)
+            if key:
+                taken.add(key)
+            tools.append(
+                tree_mod.Item(
+                    key=key, desc=entry.name, action=flags_mod.TOOL_FLAG,
+                    layer=custom_mod.LAYER_ID, value=str(place), keep=True,
+                    chord=flags_mod.state_text(entry.enabled),
+                )
+            )
+        rows = []
+        if tools:
+            rows.append(self._section("tools"))
+            rows.extend(tools)
+        if herdr_rows:
+            rows.append(self._section("herdr"))
+            rows.extend(herdr_rows)
+        return rows
+
+    def _toggle(self, item):
+        """Toggle a flag: write its one line, and show the new state."""
+        if item.action == flags_mod.TOOL_FLAG:
+            self._toggle_tool(item)
+            return
+        flag = flags_mod.herdr_flag(item.value)
+        if flag is None:
+            return
+        value, error = flags_mod.toggle_herdr(keymap_path(), flag)
+        if error:
+            self.message, self.message_kind = error, "err"
+            return
+        item.chord = flags_mod.state_text(value)
+        # The file is written; the reload makes it live. Its diagnostics
+        # say when Herdr did not take it, and the overlay has to say so.
+        result, problem = safe_call(
+            self.context.client, "server.reload_config", {}, "cannot reload the config"
+        )
+        if not problem and isinstance(result, dict):
+            status = result.get("status")
+            if status not in (None, "applied"):
+                problem = "the reload was %s: %s" % (
+                    status, "; ".join(result.get("diagnostics") or []) or "no word why"
+                )
+        if problem:
+            self.message = "%s set to %s, but %s" % (
+                flag.desc, flags_mod.state_text(value), problem
+            )
+            self.message_kind = "err"
+            return
+        self.message = "%s %s" % (flag.desc, flags_mod.state_text(value))
+        self.message_kind = "ok"
+
+    def _toggle_tool(self, item):
+        try:
+            entry = self.tree.tools[int(item.value)]
+        except (ValueError, IndexError):
+            return
+        enabled = not entry.enabled
+        error = flags_mod.set_tool_enabled(
+            flags_mod.user_layers_path(), entry.name, entry.key, enabled
+        )
+        if error:
+            self.message, self.message_kind = error, "err"
+            return
+        # The root lists the tool, or stops listing it and its split key:
+        # the tree is built again from the file just written.
+        args = self.tree.build_args
+        self.tree = tree_mod.build(
+            keymap=self.tree.keymap,
+            definition_path=args.get("definition_path"),
+            labels=args.get("labels"),
+        )
+        self.custom_base_items = None
+        self._open_custom(refetch=False)
+        self.message = "%s %s" % (entry.name, "on" if enabled else "off")
+        self.message_kind = "ok"
 
     def _up(self):
         if self.stack:

@@ -39,8 +39,9 @@ from . import actions as actions_mod
 from . import table
 from .client import listing, safe_call
 
-# The layer this module fills.
-LAYER_ID = "custom"
+# The layer this module fills: the config layer, whose last section these
+# rows are. It was a layer of its own, called "custom", before the flags.
+LAYER_ID = "config"
 
 # The keys the entries use.
 #

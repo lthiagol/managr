@@ -60,6 +60,8 @@ agents_key = "a"
 # `icon`     the glyph's name in the [tui] section of icons.toml (default:
 #            the name).
 # `split_key` the split's key (default: the key, shifted; "" for none).
+# `enabled`  false hides the entry and its split key from the root (the
+#            config layer's "tools" section toggles it; default true).
 #
 # Your own file overrides an entry by its name when that is a bundled
 # program's name (which is how an entry moves to another key), else by its
@@ -128,18 +130,21 @@ key = "s"
 title = "session"
 hint = "config, notifications, and what Herdr keeps for itself"
 
-# The custom layer is the odd one out: its rows are not in this file. They
-# are the user's own `[[keys.command]]` entries and the actions of every
-# installed plugin, and they are fetched when the layer is opened.
+# The config layer is the odd one out: its rows are not in this file. They
+# are on/off flags -- one per [[tui]] entry above (`enabled = false` on the
+# entry hides it and its split key from the root), and four of Herdr's own
+# settings -- and, in a section of their own, the user's own
+# `[[keys.command]]` entries and the actions of every installed plugin,
+# which are fetched when the layer is opened. A toggle writes its one line
+# and leaves the overlay open.
 #
-# The key is the overlay's own: "c" is free in the root, which binds n, p,
-# w, t, s, the navigatr's key, the agents list's key and the reference
-# key.
+# It was called "custom" before; a layer or item in your own file that
+# still names "custom" is read as "config".
 [[layer]]
-id = "custom"
+id = "config"
 key = "c"
-title = "custom"
-hint = "your own commands, and the actions of every plugin"
+title = "config"
+hint = "tools, Herdr settings, your own commands and plugin actions"
 
 # -- navigation -------------------------------------------------------------
 

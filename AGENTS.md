@@ -11,8 +11,8 @@ The contributor entry point. Read this before changing anything.
 ## What this is
 
 `managr` is a **modal, layered keymap for Herdr**. One key opens a popup: a
-menu of layers (navigation, panes, workspaces, tabs, session, your own
-commands) plus two navigatrs (`j` the places of the session, `a` its agents).
+menu of layers (navigation, panes, workspaces, tabs, session, config: on/off
+flags, your own commands) plus two navigatrs (`j` the places of the session, `a` its agents).
 Herdr's own keymap is flat (`prefix` plus one chord), so nothing can be
 discovered without leaving the terminal; this is the tree under the prefix,
 with the real chord shown beside every action.
@@ -86,6 +86,9 @@ src/managr/
   navigatr.py       the two navigatrs: the places tree, the agents list,
                     the folds, and the moves
   custom.py         the user's commands and other plugins' actions
+                    (the custom section of the config layer)
+  flags.py          the config layer's flags: one-line edits of layers.toml
+                    and Herdr's config.toml, checked before writing
   tuipopup.py       lazygit, btop, yazi, hunk and lazydocker each in a popup of their own
   visuals.py        the theme: the palette, the glyphs, the accent
   merge.py          one merge rule for every user-editable file
@@ -146,7 +149,7 @@ Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
 Each suite is a standalone `tests/test_*.py` script and `make test` runs every
 one, so a new file is picked up.
 
-**`make verify-claims` is a background job.** It runs 225 guards; each
+**`make verify-claims` is a background job.** It runs 231 guards; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
 suite, so it takes **fifteen minutes**. Run it in the background:
 
@@ -211,11 +214,19 @@ already known. A footer that names a
 key that does nothing is worse than none: the agents list has no folds and no
 rearranging, so it does not offer them.
 
-**The config mutator finds its own table and touches nothing else.** The
-binding is a `[[keys.command]]` entry found by its `command` value, not by
-position, so the user's own commands survive and their order does not matter.
-The mutator only rewrites the fields it owns (`key`, `type`, `command`,
-`description`), never a line the user wrote. A binding from an earlier version
+**The config mutators touch only what they own.** Two things may write
+Herdr's `config.toml`. The installer owns its binding: a `[[keys.command]]`
+entry found by its `command` value, not by position, so the user's own
+commands survive and their order does not matter; it rewrites only the fields
+it owns (`key`, `type`, `command`, `description`). The config layer's flags
+(`flags.py`) own four named settings (`ui.sound.enabled`, `theme.auto_switch`,
+`ui.sidebar_collapsed_mode`, `onboarding`), and write one only when the user
+toggles it in the overlay: that one line is replaced, or added to its table
+(the table is created when missing), and the result is refused unless it
+differs from the original by exactly that. The same rule holds for the
+`enabled` line a tool flag writes in the user's `layers.toml`. Neither ever
+rewrites a line the user wrote for anything else: these files are hand-edited,
+and a toggle that reflowed them would lose comments and order. A binding from an earlier version
 (the `type = "popup"` one) is recognised and replaced, so an upgrade does not
 leave two bindings for one key.
 

@@ -189,11 +189,9 @@ def read_config(path):
 
 def write_config(lines, path):
     text = "\n".join(lines).rstrip("\n") + "\n"
-    try:
-        from managr import tomlite
-    except Exception:  # noqa: BLE001
-        tomlite = None
-
+    # The check is shared with the config layer's flags (`managr.flags`),
+    # so both mutators refuse the same files.
+    #
     # Two independent checks, because they fail in different ways. The
     # structural one is not redundant: `tomlite` is deliberately lenient -- it
     # has to read a user's config that may hold anything -- but that leniency
@@ -205,20 +203,9 @@ def write_config(lines, path):
     # So the guarantee is not "the result is valid TOML" -- on 3.9 only the
     # structural check runs. It is "the result passes the checks this
     # interpreter can make", and a file that does not is left untouched.
-    problems = tomlite.check_strict(text) if tomlite is not None else []
-    parser = None
-    try:
-        import tomllib
+    from managr import flags as flags_mod
 
-        parser = tomllib.loads
-    except ImportError:
-        parser = tomlite.loads if tomlite is not None else None
-
-    if parser is not None:
-        try:
-            parser(text)
-        except Exception as exc:  # noqa: BLE001
-            problems = list(problems) + [str(exc)]
+    problems = flags_mod.toml_problems(text)
     if problems:
         print(
             "managr: refusing to write, the result does not pass the TOML "

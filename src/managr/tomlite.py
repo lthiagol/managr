@@ -15,7 +15,10 @@ import re
 
 _TABLE_RE = re.compile(r"^\[([^\[\]]+)\]\s*$")
 _ARRAY_TABLE_RE = re.compile(r"^\[\[([^\[\]]+)\]\]\s*$")
-_ANY_TABLE_RE = re.compile(r"^\[+\[?[^\[\]]+\]?\]?\s*$")
+# A header is closed with as many brackets as it opened: "[ui" and "[[tui]"
+# are not headers. The closing brackets were optional here once, so the
+# structural check let "[ui" through on an interpreter with no `tomllib`.
+_ANY_TABLE_RE = re.compile(r"^(\[\[[^\[\]]+\]\]|\[[^\[\]]+\])\s*$")
 
 
 def check_strict(text):
@@ -31,15 +34,17 @@ def check_strict(text):
     can be broken in a way that would make a rewrite unsafe.
     """
     problems = []
-    in_array = False
+    # The depth of an open multi-line array. An element line such as
+    # `"a",` has no bracket at all, so the array ends where the depth comes
+    # back to zero, not on the first line with no more "[" than "]".
+    depth = 0
+    tables, arrays = set(), set()
 
     for number, raw in enumerate(text.splitlines(), 1):
         line = strip_comment(raw).strip()
 
-        if in_array:
-            # Inside a multi-line array; wait for it to close.
-            if line.count("[") <= line.count("]"):
-                in_array = False
+        if depth > 0:
+            depth += bracket_depth(line)
             continue
 
         if not line:
@@ -48,6 +53,16 @@ def check_strict(text):
         if line.startswith("["):
             if not _ANY_TABLE_RE.match(line):
                 problems.append("line %d: malformed table header %r" % (number, line))
+                continue
+            # A table defined twice is invalid TOML, and on 3.9 nothing
+            # else would see it before Herdr does.
+            array = line.startswith("[[")
+            name = ".".join(
+                part.strip().strip("\"'") for part in line.strip("[] ").split(".")
+            )
+            if (name in tables) or (name in arrays and not array) or (array and name in tables):
+                problems.append("line %d: table %r defined twice" % (number, name))
+            (arrays if array else tables).add(name)
             continue
 
         if "=" not in line:
@@ -64,8 +79,8 @@ def check_strict(text):
             quote = stripped[0]
             if len(stripped) < 2 or not stripped.endswith(quote):
                 problems.append("line %d: unterminated string" % number)
-        elif stripped.startswith("[") and stripped.count("[") > stripped.count("]"):
-            in_array = True
+        elif stripped.startswith("["):
+            depth = max(0, bracket_depth(stripped))
 
     return problems
 
@@ -100,6 +115,29 @@ def strip_comment(line):
             out.append(ch)
         i += 1
     return "".join(out).strip()
+
+
+def bracket_depth(text):
+    """How many "[" more than "]" `text` opens, outside its strings."""
+    depth = 0
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        i += 1
+    return depth
 
 
 def _split_top(text):

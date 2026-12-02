@@ -18,9 +18,10 @@ spaces = ""
 tabs = ""
 session = ""
 reference = ""
-# The custom layer is the odd one out -- its rows are fetched, not declared
-# -- and it still gets a glyph, so every layer row in the root has one.
-custom = ""
+# The config layer is the odd one out -- its rows are flags and fetched
+# entries, not declared -- and it still gets a glyph, so every layer row in
+# the root has one. nf-fa-cog (U+F013).
+config = ""
 # The navigatr is a mode, not a layer, but the root lists it, so it gets a
 # glyph as well: every row in the root has one.
 navigatr = ""
@@ -41,7 +42,8 @@ hunk = ""
 lazydocker = ""
 
 [group]
-# One glyph per group in the "all bindings" view.
+# One glyph per group in the "all bindings" view, and per section of the
+# config layer: tools is nf-fa-wrench (U+F0AD), herdr nf-fa-sliders (U+F1DE).
 pane = ""
 tab = ""
 workspace = ""
@@ -49,6 +51,8 @@ agent = ""
 session = ""
 other = ""
 custom = ""
+tools = ""
+herdr = ""
 
 [marker]
 # The places tree's markers: an open space or tab, and a folded one.
