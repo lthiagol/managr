@@ -198,6 +198,8 @@ class TestTheDeadCode(unittest.TestCase):
         self.assertEqual(tui["lazygit"], "\uf418")
         # hunk is nf-oct-diff (U+F440).
         self.assertEqual(tui["hunk"], "\uf440")
+        # lazydocker is nf-linux-docker (U+F308).
+        self.assertEqual(tui["lazydocker"], "\uf308")
 
 
 class TestTheInternalActions(unittest.TestCase):

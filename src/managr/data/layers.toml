@@ -90,6 +90,12 @@ name = "hunk"
 command = ["hunk", "diff"]
 icon = "hunk"
 
+[[tui]]
+key = "d"
+name = "lazydocker"
+command = ["lazydocker"]
+icon = "lazydocker"
+
 # -- layers -----------------------------------------------------------------
 
 [[layer]]

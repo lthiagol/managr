@@ -5,7 +5,7 @@ Subcommands:
 
     open       open the overlay in a popup (this is what the action runs)
     overlay    run the overlay (this is what the popup runs)
-    tui NAME   run lazygit, btop, yazi or hunk (what that tool's popup runs)
+    tui NAME   run lazygit, btop, yazi, hunk or lazydocker (what that tool's popup runs)
     tui-custom run the argv in MANAGR_TUI_ARGV (the generic "Tool" popup)
     launch NAME DIR  open that tool's popup once the overlay has closed
     tree       print the layer tree as text

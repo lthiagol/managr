@@ -132,7 +132,7 @@ class TestEntryPoint(unittest.TestCase):
 class TestTuiPanes(unittest.TestCase):
     """Each bundled TUI has a popup of its own, titled with its name."""
 
-    TOOLS = ("lazygit", "btop", "yazi", "hunk")
+    TOOLS = ("lazygit", "btop", "yazi", "hunk", "lazydocker")
 
     def _panes(self):
         from managr import tomlite
@@ -318,6 +318,7 @@ class TestTheCustomTuiPane(unittest.TestCase):
 
         self.assertEqual(tuipopup.pane_for(entry("yazi", ["yazi"])), "tui-yazi")
         self.assertEqual(tuipopup.pane_for(entry("hunk", ["hunk", "diff"])), "tui-hunk")
+        self.assertEqual(tuipopup.pane_for(entry("lazydocker", ["lazydocker"])), "tui-lazydocker")
         # A bare `hunk` is not the bundled command: the titled pane would run
         # `hunk diff`, so a changed command goes to the generic pane.
         self.assertEqual(tuipopup.pane_for(entry("hunk", ["hunk"])), "tui-custom")

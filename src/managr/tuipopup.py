@@ -1,7 +1,7 @@
 """Each bundled TUI in a popup of its own, titled with its own name.
 
-A popup's border title is its manifest pane's `title`, so lazygit, btop, yazi
-and hunk each have a `[[panes]]` entry. The overlay is itself the popup, and a
+A popup's border title is its manifest pane's `title`, so lazygit, btop, yazi,
+hunk and lazydocker each have a `[[panes]]` entry. The overlay is itself the popup, and a
 second popup is refused with `ui_busy`, so the pane cannot be opened from the
 overlay: the overlay closes, and a detached `launch` process opens the pane
 once the slot is free. The pane's command runs with the plugin root as its
@@ -24,7 +24,13 @@ import time
 from . import client as client_mod
 
 # The tool's name -> its manifest pane id.
-PANES = {"lazygit": "tui-lazygit", "btop": "tui-btop", "yazi": "tui-yazi", "hunk": "tui-hunk"}
+PANES = {
+    "lazygit": "tui-lazygit",
+    "btop": "tui-btop",
+    "yazi": "tui-yazi",
+    "hunk": "tui-hunk",
+    "lazydocker": "tui-lazydocker",
+}
 
 # The command each bundled tool runs in its pane. hunk needs its subcommand:
 # its pane runs `hunk diff`, so an entry is the bundled one only with this command.
@@ -33,6 +39,7 @@ COMMANDS = {
     "btop": ("btop",),
     "yazi": ("yazi",),
     "hunk": ("hunk", "diff"),
+    "lazydocker": ("lazydocker",),
 }
 
 # The pane every other entry opens in.

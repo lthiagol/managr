@@ -96,6 +96,14 @@ width = "70%"
 height = "70%"
 command = ["python3", "bin/managr", "tui", "hunk"]
 
+[[panes]]
+id = "tui-lazydocker"
+title = "lazydocker"
+placement = "popup"
+width = "70%"
+height = "70%"
+command = ["python3", "bin/managr", "tui", "lazydocker"]
+
 # Every other [[tui]] entry (a user's, or a bundled one with its command
 # changed): one generic popup, since the manifest cannot name a pane per user
 # entry. The argv arrives JSON-encoded in MANAGR_TUI_ARGV, because

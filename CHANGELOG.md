@@ -6,6 +6,10 @@ has them.
 
 ## 2026-12-02
 
+### Added
+- lazydocker as a TUI entry: `d` at the root opens `lazydocker` in a popup
+  titled "lazydocker", in the focused pane's directory; `D` opens it in a split.
+
 ### Changed
 - The navigatrs and the root read the session in one call, so the lists and
   counts within one view come from one moment; an older Herdr gets the four

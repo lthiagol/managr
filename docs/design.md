@@ -566,17 +566,17 @@ The navigatrs are the one place with colour other than the accent hue.
 
 ## The TUI entries
 
-`l`, `b`, `y` and `h` at the root run lazygit, btop, yazi and hunk; `L`, `B`,
-`Y` and `H` run the same program in a split. They are `[[tui]]` entries in `layers.toml`
-(`key`, `name`, `command`, `icon`, `split_key`), and one executor runs all of
-them.
+`l`, `b`, `y`, `h` and `d` at the root run lazygit, btop, yazi, hunk and
+lazydocker; `L`, `B`, `Y`, `H` and `D` run the same program in a split.
+They are `[[tui]]` entries in `layers.toml` (`key`, `name`, `command`, `icon`,
+`split_key`), and one executor runs all of them.
 
 - **Each bundled tool has a popup of its own.** `herdr-plugin.toml` has a
-  `[[panes]]` entry per tool (`tui-lazygit`, `tui-btop`, `tui-yazi`, `tui-hunk`, titled
-  with the tool's name, `bin/managr tui <name>`), because a popup's border
-  title is its pane's `title`. A second popup is refused with `ui_busy`, so
-  the overlay cannot open the pane while it is open: it closes, and a
-  detached `bin/managr launch <name> <dir>` opens it with
+  `[[panes]]` entry per tool (`tui-lazygit`, `tui-btop`, `tui-yazi`, `tui-hunk`,
+  `tui-lazydocker`, titled with the tool's name, `bin/managr tui <name>`),
+  because a popup's border title is its pane's `title`. A second popup is
+  refused with `ui_busy`, so the overlay cannot open the pane while it is open:
+  it closes, and a detached `bin/managr launch <name> <dir>` opens it with
   `plugin.pane.open` (`placement = "popup"`), retrying on `ui_busy` for about
   five seconds until the overlay's popup is gone. The directory travels in
   `env` (`MANAGR_START_DIR`), not `cwd`: the pane's command runs from the

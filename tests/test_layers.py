@@ -625,7 +625,9 @@ class TestUserOverride(unittest.TestCase):
     def test_the_root_lists_every_tui_entry_and_its_split(self):
         tree, said = self._build()
         root = self._root(tree)
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
+        for key, name in (
+            ("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk"), ("d", "lazydocker"),
+        ):
             self.assertEqual(root[key].desc, name)
             self.assertEqual(root[key].action, actions_mod.RUN_TUI)
             self.assertEqual(root[key.upper()].desc, "%s in a split" % name)
@@ -747,7 +749,7 @@ class TestTuiRun(unittest.TestCase):
     replaced by the fake, and the parent reads what it wrote.
     """
 
-    PROGRAMS = ("lazygit", "btop", "yazi", "hunk")
+    PROGRAMS = ("lazygit", "btop", "yazi", "hunk", "lazydocker")
 
     def setUp(self):
         merge_mod._WARNED.clear()
@@ -826,6 +828,7 @@ class TestTuiRun(unittest.TestCase):
             ("b", "btop", ("btop",)),
             ("y", "yazi", ("yazi",)),
             ("h", "hunk", ("hunk", "diff")),
+            ("d", "lazydocker", ("lazydocker",)),
         ):
             overlay, client = self._overlay()
             overlay.handle(overlay_mod.Key("char", key))
@@ -836,7 +839,9 @@ class TestTuiRun(unittest.TestCase):
             self.assertEqual(client.calls, [], key)
 
     def test_the_bundled_programs_name_the_pane_that_runs_them(self):
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
+        for key, name in (
+            ("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk"), ("d", "lazydocker"),
+        ):
             overlay, _ = self._overlay()
             overlay.handle(overlay_mod.Key("char", key))
             self.assertEqual(overlay._handover.pane, "tui-%s" % name, key)
@@ -857,6 +862,15 @@ class TestTuiRun(unittest.TestCase):
         overlay.handle(overlay_mod.Key("char", "h"))
         self.assertEqual(overlay._handover.pane, "tui-custom")
         self.assertEqual(overlay._handover.argv, ("hunk", "show"))
+
+    def test_lazydocker_splits_typed_in_on_capital_d(self):
+        session = {"pane.split": {"pane": {"pane_id": "w1:p9"}}}
+        overlay, client = self._overlay(session=session)
+        overlay.handle(overlay_mod.Key("char", "D"))
+        self.assertEqual(
+            self._socket_calls(client)[1],
+            ("pane.send_text", {"pane_id": "w1:p9", "text": "lazydocker\n"}),
+        )
 
     def test_the_program_runs_in_the_panes_directory(self):
         overlay, _ = self._overlay()
@@ -955,7 +969,9 @@ class TestTuiRun(unittest.TestCase):
         self.assertEqual(written, ["\x1b]2;x2Jyz\x07"])
 
     def test_a_missing_program_says_so_and_the_overlay_stays_open(self):
-        for key, name in (("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk")):
+        for key, name in (
+            ("l", "lazygit"), ("b", "btop"), ("y", "yazi"), ("h", "hunk"), ("d", "lazydocker"),
+        ):
             overlay, client = self._overlay()
             with mock.patch.dict(os.environ, {"PATH": self.empty}):
                 overlay.handle(overlay_mod.Key("char", key))
@@ -7574,8 +7590,9 @@ class TestTheRootSections(unittest.TestCase):
         cells = [
             line.strip() for line in body
             if "lazygit" in line or "btop" in line or "yazi" in line or "hunk" in line
+            or "lazydocker" in line
         ]
-        self.assertEqual(len(cells), 4, "a cell was lost or cut: %r" % cells)
+        self.assertEqual(len(cells), 5, "a cell was lost or cut: %r" % cells)
         for cell in cells:
             self.assertNotIn("...", cell)
 
