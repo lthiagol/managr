@@ -30,9 +30,6 @@ Open items, roughly in order of value. The reasons behind what exists are in
 
 ## Make it better
 
-- **A copy-mode layer**, using `pane.copy_motion`, `pane.copy_search` and
-  `pane.selection.read` (all in 0.9.5; `api_check` has measured each). Copy mode
-  is currently a hint row.
 - **Probe `command.invoke` and `client_shell.surface.set`.** Both are in the
   0.9.5 schema and not on the website. `command.invoke` takes "an opaque
   endpoint-issued command identifier from the client-shell projection";
