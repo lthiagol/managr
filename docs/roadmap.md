@@ -30,12 +30,6 @@ Open items, roughly in order of value. The reasons behind what exists are in
 
 ## Make it better
 
-- **Probe `command.invoke` and `client_shell.surface.set`.** Both are in the
-  0.9.5 schema and not on the website. `command.invoke` takes "an opaque
-  endpoint-issued command identifier from the client-shell projection";
-  `client_shell.surface.set` "updates whether the requesting client shell
-  receives and controls pane presentation". If a plugin can drive them, a
-  *native* layer bar becomes conceivable. Probe before designing around them.
 - **A bottom split instead of a popup.** It keeps the layout visible while you
   pick; `placement` in the manifest is where it would go. It is the obvious
   next experiment, though opening and closing it reflows every pane in the tab
@@ -47,6 +41,13 @@ Open items, roughly in order of value. The reasons behind what exists are in
   keymap-introspection socket method and manifest key declaration. Until they
   exist, no which-key-style plugin can hold a prefix to reveal. Point at
   `cowboyvang/herdr-which-key`'s "Upstream" section, which already argues it.
+  Do not wait on `command.invoke` or `client_shell.surface.set` instead: probed
+  against 0.9.5, neither gives a plugin a native layer bar.
+  `client_shell.surface.set` is refused with `connection_local_only` (client
+  shell endpoints only). `command.invoke` is reachable, but its command ids come
+  from the client-shell projection, which no plugin method lists; an unknown id
+  is `command_not_found` and names the custom-command manifest, so it runs
+  `[[keys.command]]` entries, it does not draw.
 
 ## Maintenance
 
