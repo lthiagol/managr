@@ -13,11 +13,15 @@ original source and proves nothing.
     python3 scripts/verify_claims.py
 """
 
+import concurrent.futures
+import inspect
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -29,10 +33,162 @@ from support import run_in_pty, visible  # noqa: E402
 
 RESULTS = []
 
+# The guards run in worker threads. Each one reports into its own list (so
+# the summary keeps main()'s order whatever finishes first) and prints its
+# line as it finishes, under a lock so two lines never interleave.
+_LOCAL = threading.local()
+_PRINT_LOCK = threading.Lock()
+
+# A guard PASSES when its suite FAILS, so a pty test that times out under
+# load would be a false pass. The pty runs therefore never overlap: they go
+# to one serial lane, and this lock holds the line even for a guard put in
+# the wrong lane.
+PTY_SUITE = "test_overlay_pty.py"
+PTY_LOCK = threading.Lock()
+PTY_MARKERS = (PTY_SUITE, "drive(", "run_in_pty(")
+
+
+# Set once the run is interrupted: a suite killed by the same Ctrl-C exits
+# non-zero, and a guard reading that as "the suite failed as it should" would
+# print a PASS it never earned.
+_STOP = threading.Event()
+
+
+def say(text):
+    with _PRINT_LOCK:
+        print(text, flush=True)
+
 
 def report(name, ok, detail=""):
-    RESULTS.append((name, ok, detail))
-    print("  %s %s%s" % ("PASS" if ok else "FAIL", name, ("  -- " + detail) if detail else ""))
+    if _STOP.is_set():
+        return
+    sink = getattr(_LOCAL, "results", None)
+    (RESULTS if sink is None else sink).append((name, ok, detail))
+    say("  %s %s%s" % ("PASS" if ok else "FAIL", name, ("  -- " + detail) if detail else ""))
+
+
+def jobs():
+    """Workers for the parallel lane: VERIFY_JOBS, else one per core but one,
+    which is left to the pty lane. VERIFY_JOBS=1 runs everything serially."""
+    value = os.environ.get("VERIFY_JOBS", "")
+    if value.strip():
+        return max(1, int(value))
+    return max(1, (os.cpu_count() or 1) - 1)
+
+
+def is_pty_guard(guard):
+    """Whether a guard runs a pty: the pty suite, or a pty of its own."""
+    try:
+        source = inspect.getsource(guard)
+    except (OSError, TypeError):
+        # A guard whose source cannot be read is not known to be safe.
+        return True
+    return any(marker in source for marker in PTY_MARKERS)
+
+
+def _run_one(guard):
+    _LOCAL.results = []
+    try:
+        guard()
+    except Exception as error:  # a guard that crashes is a failed guard
+        report(getattr(guard, "__name__", repr(guard)), False, "crashed: %r" % (error,))
+    finally:
+        results, _LOCAL.results = _LOCAL.results, None
+    return results
+
+
+def run_guards(guards, workers):
+    """Run every guard; return their results in the order of `guards`.
+
+    With one worker everything runs in order on this thread. Otherwise the pty
+    guards share one serial lane and the rest share `workers` threads; the
+    guards work in their own scratch copies and in subprocesses, so the
+    threads share nothing but the print lock.
+    """
+    _STOP.clear()
+    if workers <= 1:
+        return [r for guard in guards for r in _run_one(guard)]
+    serial = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    parallel = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = [
+            (serial if is_pty_guard(guard) else parallel).submit(_run_one, guard)
+            for guard in guards
+        ]
+        return [r for future in futures for r in future.result()]
+    except BaseException:
+        # Ctrl-C (or anything else) stops the run: the queued guards are
+        # dropped, and the ones already running report nothing.
+        _STOP.set()
+        serial.shutdown(wait=True, cancel_futures=True)
+        parallel.shutdown(wait=True, cancel_futures=True)
+        raise
+    finally:
+        serial.shutdown()
+        parallel.shutdown()
+
+
+# The suites preflight ran green. None until preflight runs: a guard called on
+# its own (a single-guard run) then preflights its suite on demand. Once set,
+# a guard whose suite is not in it fails, however that suite was named: the
+# scan in guard_suites only finds quoted names, so this is what closes it.
+PREFLIGHTED = None
+_ON_DEMAND = {}
+_ON_DEMAND_LOCK = threading.Lock()
+
+SUITE_NAME = re.compile(r"""["'](test_[a-z_]+\.py)["']""")
+
+
+def guard_suites(guards):
+    """The suites the guards run, in first-named order."""
+    suites = []
+    for guard in guards:
+        try:
+            source = inspect.getsource(guard)
+        except (OSError, TypeError):
+            continue
+        for suite in SUITE_NAME.findall(source):
+            if suite not in suites:
+                suites.append(suite)
+    return suites
+
+
+def preflight(guards, workers):
+    """Run every suite the guards name, unbroken; return the red ones.
+
+    A guard passes when its suite fails, so a suite that is already red (a
+    broken runner, the environment, load) would make every guard on it a
+    false pass. The pty suite still runs alone: run_tests holds PTY_LOCK.
+    """
+    global PREFLIGHTED
+    suites = guard_suites(guards)
+    PREFLIGHTED = set()
+    if not suites:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        outcomes = list(pool.map(run_tests, suites))
+    red = []
+    for suite, (passed, output) in zip(suites, outcomes):
+        if not passed:
+            red.append(suite)
+            say(output[-2000:])
+        else:
+            PREFLIGHTED.add(suite)
+    return red
+
+
+def suite_is_green(suite):
+    """Whether `suite` passed unbroken: from preflight, or, in a single-guard
+    run where preflight never ran, from one unbroken run of it, cached."""
+    if PREFLIGHTED is not None:
+        return suite in PREFLIGHTED
+    with _ON_DEMAND_LOCK:
+        if suite not in _ON_DEMAND:
+            passed, output = run_tests(suite)
+            if not passed:
+                say(output[-2000:])
+            _ON_DEMAND[suite] = passed
+        return _ON_DEMAND[suite]
 
 
 def run_tests(suite, cwd=None):
@@ -42,13 +198,44 @@ def run_tests(suite, cwd=None):
         path = os.path.join("tests", suite)
     else:
         path = os.path.join(ROOT, "tests", suite)
-    proc = subprocess.run(
-        [sys.executable, path],
-        capture_output=True,
-        text=True,
-        cwd=cwd or os.path.join(ROOT),
-    )
+    # Fail fast: one failure is all a guard needs. Most suites build their own
+    # TextTestRunner and ignore `-f`, so the runner's default is changed
+    # before the suite runs, as itself, under __main__.
+    command = [sys.executable, "-c", FAILFAST, path]
+    lock = PTY_LOCK if suite == PTY_SUITE else _NO_LOCK
+    with lock:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            cwd=cwd or os.path.join(ROOT),
+        )
     return proc.returncode == 0, proc.stdout + proc.stderr
+
+
+FAILFAST = r'''
+import os, runpy, sys, unittest
+_init = unittest.TextTestRunner.__init__
+def _failfast(self, *args, **kwargs):
+    _init(self, *args, **kwargs)
+    self.failfast = True
+unittest.TextTestRunner.__init__ = _failfast
+path = sys.argv[1]
+sys.argv = [path]
+sys.path[0] = os.path.dirname(os.path.abspath(path))
+runpy.run_path(path, run_name="__main__")
+'''
+
+
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+_NO_LOCK = _NoLock()
 
 
 def copy_tree():
@@ -91,6 +278,11 @@ def check_revert(name, edits, suite, description):
     untouched, and the suite would pass for the wrong reason. `description`
     names what was reverted, and the report says so.
     """
+    if not suite_is_green(suite):
+        # A guard passes when its suite fails: on a suite not known to be
+        # green unbroken, a pass would prove nothing.
+        report(name, False, "suite %s was not preflighted" % suite)
+        return
     work = copy_tree()
     try:
         problem = break_code(work, edits)
@@ -100,7 +292,7 @@ def check_revert(name, edits, suite, description):
         passed, output = run_tests(suite, cwd=work)
         if passed:
             report(name, False, "the suite still passed, so the guard is fake")
-            print(output[-2000:])
+            say(output[-2000:])
         else:
             report(name, True, "%s: the suite failed as it should" % description)
     finally:
@@ -132,17 +324,18 @@ ov.Overlay(tree, ctx).run()
 sys.stderr.write("CALLS=" + repr(ctx.client.calls) + "\n")
 '''.replace("__SRC__", os.path.join(ROOT, "src"))
 
-    output, stderr, _during, _after = run_in_pty(
-        [sys.executable, "-c", driver],
-        keys,
-        rows=rows,
-        columns=columns,
-        timeout=5,
-        pre_wait=1.0,
-        key_gap=0.6,
-        tail=0,
-        cwd=ROOT,
-    )
+    with PTY_LOCK:
+        output, stderr, _during, _after = run_in_pty(
+            [sys.executable, "-c", driver],
+            keys,
+            rows=rows,
+            columns=columns,
+            timeout=5,
+            pre_wait=1.0,
+            key_gap=0.6,
+            tail=0,
+            cwd=ROOT,
+        )
     return output, stderr
 
 
@@ -3514,229 +3707,240 @@ def check_agents_here_guard_is_real():
 
 
 def main():
-    print("independent verification of the fixes, by breaking the code")
-    check_multikey()
-    check_flag_one_line_guard_is_real()
-    check_disabled_tool_guard_is_real()
-    check_flag_reload_guard_is_real()
-    check_new_table_placement_guard_is_real()
-    check_foreign_form_guard_is_real()
-    check_multiline_array_guard_is_real()
-    check_keep_open()
-    check_restore_guard_is_real()
-    check_crlf_guard_is_real()
-    check_keep_guard_is_real()
-    check_keyreader_guard_is_real()
-    check_signal_guard_is_real()
-    check_blocking_handler_guard_is_real()
-    check_dirty_decoder_guard_is_real()
-    check_swallowed_escape_guard_is_real()
-    check_csi_final_guard_is_real()
-    check_user_items_guard_is_real()
-    check_layer_key_guard_is_real()
-    check_custom_reference_guard_is_real()
-    check_duplicate_keys_guard_is_real()
-    check_reference_key_guard_is_real()
-    check_unlisted_reference_key_guard_is_real()
-    check_unreachable_warning_guard_is_real()
-    check_live_check_guard_is_real()
-    check_live_count_guard_is_real()
-    check_live_restore_guard_is_real()
-    check_live_outside_guard_is_real()
-    check_live_count_from_cursor_guard_is_real()
-    check_live_jump_skip_guard_is_real()
-    check_anti_wrap_guard_is_real()
-    check_measured_columns_guard_is_real()
-    check_column_padding_guard_is_real()
-    check_note_priority_guard_is_real()
-    check_input_budget_guard_is_real()
-    check_chord_alignment_guard_is_real()
-    check_width_measurement_guard_is_real()
-    check_control_char_guard_is_real()
-    check_frame_budget_guard_is_real()
-    check_accent_guard_is_real()
-    check_contrast_guard_is_real()
-    check_glyph_width_guard_is_real()
-    check_icons_guard_is_real()
-    check_scroll_guard_is_real()
-    check_scroll_clamp_guard_is_real()
-    check_row_budget_guard_is_real()
-    check_row_budget_overflow_guard_is_real()
-    check_frame_height_guard_is_real()
-    check_frame_height_pty_guard_is_real()
-    check_position_guard_is_real()
-    check_position_budget_guard_is_real()
-    check_detail_budget_guard_is_real()
-    check_input_cursor_guard_is_real()
-    check_arrow_keys_guard_is_real()
-    check_filter_guard_is_real()
-    check_filter_owns_the_keys_guard_is_real()
-    check_group_heading_guard_is_real()
-    check_group_heading_once_guard_is_real()
-    check_input_badge_guard_is_real()
-    check_filter_scroll_guard_is_real()
-    check_escape_clears_the_filter_guard_is_real()
-    check_footer_hint_guard_is_real()
-    check_filter_reset_guard_is_real()
-    check_filter_key_guard_is_real()
-    check_scroll_pty_guard_is_real()
-    check_filter_pty_guard_is_real()
-    check_accent_chain_guard_is_real()
-    check_bundled_defaults_guard_is_real()
-    check_glyph_measurement_guard_is_real()
-    check_unknown_setting_guard_is_real()
-    check_navigatr_tree_guard_is_real()
-    check_navigatr_cursor_guard_is_real()
-    check_navigatr_jump_guard_is_real()
-    check_navigatr_key_guard_is_real()
-    check_navigatr_row_guard_is_real()
-    check_navigatr_status_guard_is_real()
-    check_navigatr_listed_guard_is_real()
-    check_navigatr_shadowing_guard_is_real()
-    check_navigatr_filter_guard_is_real()
-    check_navigatr_failure_guard_is_real()
-    check_navigatr_every_render_guard_is_real()
-    check_navigatr_band_guard_is_real()
-    check_navigatr_band_background_guard_is_real()
-    check_agents_band_background_guard_is_real()
-    check_navigatr_cut_band_guard_is_real()
-    check_session_data_colour_guard_is_real()
-    check_session_data_path_guard_is_real()
-    check_cursor_hidden_guard_is_real()
-    check_cursor_placed_guard_is_real()
-    check_agents_number_slot_guard_is_real()
-    check_agents_data_colour_guard_is_real()
-    check_tab_heading_guard_is_real()
-    check_navigatr_tier_colour_guard_is_real()
-    check_navigatr_filter_structure_guard_is_real()
-    check_navigatr_number_slot_guard_is_real()
-    check_navigatr_last_child_guard_is_real()
-    check_navigatr_current_marker_guard_is_real()
-    check_navigatr_escape_guard_is_real()
-    check_navigatr_orphan_guard_is_real()
-    check_navigatr_key_length_guard_is_real()
-    check_reference_key_length_guard_is_real()
-    check_navigatr_warning_once_guard_is_real()
-    check_navigatr_status_drop_guard_is_real()
-    check_navigatr_numbered_spaces_guard_is_real()
-    check_navigatr_label_colour_guard_is_real()
-    check_agent_fold_guard_is_real()
-    check_navigatr_agent_description_guard_is_real()
-    check_navigatr_counts_guard_is_real()
-    check_navigatr_number_order_guard_is_real()
-    check_agents_location_order_guard_is_real()
-    check_agents_flat_drawing_guard_is_real()
-    check_navigatr_pane_once_guard_is_real()
-    check_navigatr_status_separator_guard_is_real()
-    check_navigatr_description_column_guard_is_real()
-    check_overlay_context_refresh_guard_is_real()
-    check_overlay_leaves_context_guard_is_real()
-    check_status_colour_guard_is_real()
-    check_navigatr_description_guard_is_real()
-    check_agents_sort_guard_is_real()
-    check_agents_flat_guard_is_real()
-    check_working_category_guard_is_real()
-    check_agents_listed_guard_is_real()
-    check_agents_key_length_guard_is_real()
-    check_agents_key_shadowing_guard_is_real()
-    check_agents_numbering_guard_is_real()
-    check_agents_open_guard_is_real()
-    check_tui_directory_guard_is_real()
-    check_tui_exec_guard_is_real()
-    check_tui_pwd_guard_is_real()
-    check_tui_split_guard_is_real()
-    check_tui_popup_guards_are_real()
-    check_tui_custom_guards_are_real()
-    check_tui_signals_guard_is_real()
-    check_wide_character_guard_is_real()
-    check_api_method_guard_is_real()
-    check_api_parameter_guard_is_real()
-    check_split_list_guard_is_real()
-    check_unreachable_guard_is_real()
-    check_custom_layer_guard_is_real()
-    check_custom_fetch_guard_is_real()
-    check_shell_command_guard_is_real()
-    check_window_command_guard_is_real()
-    check_ui_busy_guard_is_real()
-    check_plugin_action_started_guard_is_real()
-    check_dotted_plugin_id_guard_is_real()
-    check_custom_scroll_budget_guard_is_real()
-    check_entry_key_pool_guard_is_real()
-    check_shell_context_guard_is_real()
-    check_layer_glyph_guard_is_real()
-    check_key_overflow_guard_is_real()
-    check_overflow_width_guard_is_real()
-    check_plugin_action_id_guard_is_real()
-    check_custom_items_guard_is_real()
-    check_config_path_guard_is_real_here()
-    check_xdg_config_path_guard_is_real()
-    check_accent_config_guard_is_real()
-    check_unknown_field_guard_is_real()
-    check_explain_count_guard_is_real()
-    check_plugin_id_guard_is_real()
-    check_renamed_binding_guard_is_real()
-    check_fold_guard_is_real()
-    check_navigatr_footer_guard_is_real()
-    check_tab_move_index_guard_is_real()
-    check_pane_move_guard_is_real()
-    check_move_tab_guard_is_real()
-    check_manifest_guard_is_real()
-    check_request_id_guard_is_real()
-    check_dead_code_guard_is_real()
-    check_custom_taken_keys_guard_is_real()
-    check_typed_number_guard_is_real()
-    check_root_footer_guard_is_real()
-    check_hint_fit_guard_is_real()
-    check_root_section_guard_is_real()
-    check_shift_note_guard_is_real()
-    check_tool_popup_guard_is_real()
-    check_hunk_guards_are_real()
-    check_filter_key_taken_guard_is_real()
-    check_reference_slash_guard_is_real()
-    check_reference_hint_guard_is_real()
-    check_places_title_guard_is_real()
-    check_root_border_guard_is_real()
-    check_empty_border_guard_is_real()
-    check_root_context_render_guard_is_real()
-    check_root_context_failure_guard_is_real()
-    check_root_context_ladder_guard_is_real()
-    check_root_context_focus_guard_is_real()
-    check_root_context_open_guard_is_real()
-    check_root_context_escape_guard_is_real()
-    check_root_context_action_guard_is_real()
-    check_root_context_drop_guard_is_real()
-    check_root_context_baseline_guard_is_real()
-    check_root_context_unknown_place_guard_is_real()
-    check_fold_toggle_key_guard_is_real()
-    check_fold_all_opens_tabs_guard_is_real()
-    check_fold_left_parent_guard_is_real()
-    check_open_on_here_guard_is_real()
-    check_idle_close_guard_is_real()
-    check_idle_close_compare_guard_is_real()
-    check_stops_panes_guard_is_real()
-    check_move_skips_guard_is_real()
-    check_snap_cursor_guard_is_real()
-    check_single_tab_hidden_guard_is_real()
-    check_single_pane_depth_guard_is_real()
-    check_single_label_guard_is_real()
-    check_lone_not_single_guard_is_real()
-    check_rearrange_cursor_guard_is_real()
-    check_left_top_quiet_guard_is_real()
-    check_parent_display_depth_guard_is_real()
-    check_live_fold_first_guard_is_real()
-    check_childless_marker_guard_is_real()
-    check_here_deepest_guard_is_real()
-    check_tally_order_guard_is_real()
-    check_lone_pane_depth_guard_is_real()
-    check_lone_tab_rearranging_guard_is_real()
-    check_lone_empty_tab_guard_is_real()
-    check_open_tab_tally_guard_is_real()
-    check_no_subtitle_guard_is_real()
-    check_opens_expanded_guard_is_real()
-    check_agents_here_guard_is_real()
-    check_snapshot_one_call_guard_is_real()
-    check_snapshot_fallback_guard_is_real()
-
+    print("independent verification of the fixes, by breaking the code", flush=True)
+    # Looked up when main() runs, not when the module loads, so a test can
+    # replace a guard with a stub.
+    guards = [
+        check_multikey,
+        check_flag_one_line_guard_is_real,
+        check_disabled_tool_guard_is_real,
+        check_flag_reload_guard_is_real,
+        check_new_table_placement_guard_is_real,
+        check_foreign_form_guard_is_real,
+        check_multiline_array_guard_is_real,
+        check_keep_open,
+        check_restore_guard_is_real,
+        check_crlf_guard_is_real,
+        check_keep_guard_is_real,
+        check_keyreader_guard_is_real,
+        check_signal_guard_is_real,
+        check_blocking_handler_guard_is_real,
+        check_dirty_decoder_guard_is_real,
+        check_swallowed_escape_guard_is_real,
+        check_csi_final_guard_is_real,
+        check_user_items_guard_is_real,
+        check_layer_key_guard_is_real,
+        check_custom_reference_guard_is_real,
+        check_duplicate_keys_guard_is_real,
+        check_reference_key_guard_is_real,
+        check_unlisted_reference_key_guard_is_real,
+        check_unreachable_warning_guard_is_real,
+        check_live_check_guard_is_real,
+        check_live_count_guard_is_real,
+        check_live_restore_guard_is_real,
+        check_live_outside_guard_is_real,
+        check_live_count_from_cursor_guard_is_real,
+        check_live_jump_skip_guard_is_real,
+        check_anti_wrap_guard_is_real,
+        check_measured_columns_guard_is_real,
+        check_column_padding_guard_is_real,
+        check_note_priority_guard_is_real,
+        check_input_budget_guard_is_real,
+        check_chord_alignment_guard_is_real,
+        check_width_measurement_guard_is_real,
+        check_control_char_guard_is_real,
+        check_frame_budget_guard_is_real,
+        check_accent_guard_is_real,
+        check_contrast_guard_is_real,
+        check_glyph_width_guard_is_real,
+        check_icons_guard_is_real,
+        check_scroll_guard_is_real,
+        check_scroll_clamp_guard_is_real,
+        check_row_budget_guard_is_real,
+        check_row_budget_overflow_guard_is_real,
+        check_frame_height_guard_is_real,
+        check_frame_height_pty_guard_is_real,
+        check_position_guard_is_real,
+        check_position_budget_guard_is_real,
+        check_detail_budget_guard_is_real,
+        check_input_cursor_guard_is_real,
+        check_arrow_keys_guard_is_real,
+        check_filter_guard_is_real,
+        check_filter_owns_the_keys_guard_is_real,
+        check_group_heading_guard_is_real,
+        check_group_heading_once_guard_is_real,
+        check_input_badge_guard_is_real,
+        check_filter_scroll_guard_is_real,
+        check_escape_clears_the_filter_guard_is_real,
+        check_footer_hint_guard_is_real,
+        check_filter_reset_guard_is_real,
+        check_filter_key_guard_is_real,
+        check_scroll_pty_guard_is_real,
+        check_filter_pty_guard_is_real,
+        check_accent_chain_guard_is_real,
+        check_bundled_defaults_guard_is_real,
+        check_glyph_measurement_guard_is_real,
+        check_unknown_setting_guard_is_real,
+        check_navigatr_tree_guard_is_real,
+        check_navigatr_cursor_guard_is_real,
+        check_navigatr_jump_guard_is_real,
+        check_navigatr_key_guard_is_real,
+        check_navigatr_row_guard_is_real,
+        check_navigatr_status_guard_is_real,
+        check_navigatr_listed_guard_is_real,
+        check_navigatr_shadowing_guard_is_real,
+        check_navigatr_filter_guard_is_real,
+        check_navigatr_failure_guard_is_real,
+        check_navigatr_every_render_guard_is_real,
+        check_navigatr_band_guard_is_real,
+        check_navigatr_band_background_guard_is_real,
+        check_agents_band_background_guard_is_real,
+        check_navigatr_cut_band_guard_is_real,
+        check_session_data_colour_guard_is_real,
+        check_session_data_path_guard_is_real,
+        check_cursor_hidden_guard_is_real,
+        check_cursor_placed_guard_is_real,
+        check_agents_number_slot_guard_is_real,
+        check_agents_data_colour_guard_is_real,
+        check_tab_heading_guard_is_real,
+        check_navigatr_tier_colour_guard_is_real,
+        check_navigatr_filter_structure_guard_is_real,
+        check_navigatr_number_slot_guard_is_real,
+        check_navigatr_last_child_guard_is_real,
+        check_navigatr_current_marker_guard_is_real,
+        check_navigatr_escape_guard_is_real,
+        check_navigatr_orphan_guard_is_real,
+        check_navigatr_key_length_guard_is_real,
+        check_reference_key_length_guard_is_real,
+        check_navigatr_warning_once_guard_is_real,
+        check_navigatr_status_drop_guard_is_real,
+        check_navigatr_numbered_spaces_guard_is_real,
+        check_navigatr_label_colour_guard_is_real,
+        check_agent_fold_guard_is_real,
+        check_navigatr_agent_description_guard_is_real,
+        check_navigatr_counts_guard_is_real,
+        check_navigatr_number_order_guard_is_real,
+        check_agents_location_order_guard_is_real,
+        check_agents_flat_drawing_guard_is_real,
+        check_navigatr_pane_once_guard_is_real,
+        check_navigatr_status_separator_guard_is_real,
+        check_navigatr_description_column_guard_is_real,
+        check_overlay_context_refresh_guard_is_real,
+        check_overlay_leaves_context_guard_is_real,
+        check_status_colour_guard_is_real,
+        check_navigatr_description_guard_is_real,
+        check_agents_sort_guard_is_real,
+        check_agents_flat_guard_is_real,
+        check_working_category_guard_is_real,
+        check_agents_listed_guard_is_real,
+        check_agents_key_length_guard_is_real,
+        check_agents_key_shadowing_guard_is_real,
+        check_agents_numbering_guard_is_real,
+        check_agents_open_guard_is_real,
+        check_tui_directory_guard_is_real,
+        check_tui_exec_guard_is_real,
+        check_tui_pwd_guard_is_real,
+        check_tui_split_guard_is_real,
+        check_tui_popup_guards_are_real,
+        check_tui_custom_guards_are_real,
+        check_tui_signals_guard_is_real,
+        check_wide_character_guard_is_real,
+        check_api_method_guard_is_real,
+        check_api_parameter_guard_is_real,
+        check_split_list_guard_is_real,
+        check_unreachable_guard_is_real,
+        check_custom_layer_guard_is_real,
+        check_custom_fetch_guard_is_real,
+        check_shell_command_guard_is_real,
+        check_window_command_guard_is_real,
+        check_ui_busy_guard_is_real,
+        check_plugin_action_started_guard_is_real,
+        check_dotted_plugin_id_guard_is_real,
+        check_custom_scroll_budget_guard_is_real,
+        check_entry_key_pool_guard_is_real,
+        check_shell_context_guard_is_real,
+        check_layer_glyph_guard_is_real,
+        check_key_overflow_guard_is_real,
+        check_overflow_width_guard_is_real,
+        check_plugin_action_id_guard_is_real,
+        check_custom_items_guard_is_real,
+        check_config_path_guard_is_real_here,
+        check_xdg_config_path_guard_is_real,
+        check_accent_config_guard_is_real,
+        check_unknown_field_guard_is_real,
+        check_explain_count_guard_is_real,
+        check_plugin_id_guard_is_real,
+        check_renamed_binding_guard_is_real,
+        check_fold_guard_is_real,
+        check_navigatr_footer_guard_is_real,
+        check_tab_move_index_guard_is_real,
+        check_pane_move_guard_is_real,
+        check_move_tab_guard_is_real,
+        check_manifest_guard_is_real,
+        check_request_id_guard_is_real,
+        check_dead_code_guard_is_real,
+        check_custom_taken_keys_guard_is_real,
+        check_typed_number_guard_is_real,
+        check_root_footer_guard_is_real,
+        check_hint_fit_guard_is_real,
+        check_root_section_guard_is_real,
+        check_shift_note_guard_is_real,
+        check_tool_popup_guard_is_real,
+        check_hunk_guards_are_real,
+        check_filter_key_taken_guard_is_real,
+        check_reference_slash_guard_is_real,
+        check_reference_hint_guard_is_real,
+        check_places_title_guard_is_real,
+        check_root_border_guard_is_real,
+        check_empty_border_guard_is_real,
+        check_root_context_render_guard_is_real,
+        check_root_context_failure_guard_is_real,
+        check_root_context_ladder_guard_is_real,
+        check_root_context_focus_guard_is_real,
+        check_root_context_open_guard_is_real,
+        check_root_context_escape_guard_is_real,
+        check_root_context_action_guard_is_real,
+        check_root_context_drop_guard_is_real,
+        check_root_context_baseline_guard_is_real,
+        check_root_context_unknown_place_guard_is_real,
+        check_fold_toggle_key_guard_is_real,
+        check_fold_all_opens_tabs_guard_is_real,
+        check_fold_left_parent_guard_is_real,
+        check_open_on_here_guard_is_real,
+        check_idle_close_guard_is_real,
+        check_idle_close_compare_guard_is_real,
+        check_stops_panes_guard_is_real,
+        check_move_skips_guard_is_real,
+        check_snap_cursor_guard_is_real,
+        check_single_tab_hidden_guard_is_real,
+        check_single_pane_depth_guard_is_real,
+        check_single_label_guard_is_real,
+        check_lone_not_single_guard_is_real,
+        check_rearrange_cursor_guard_is_real,
+        check_left_top_quiet_guard_is_real,
+        check_parent_display_depth_guard_is_real,
+        check_live_fold_first_guard_is_real,
+        check_childless_marker_guard_is_real,
+        check_here_deepest_guard_is_real,
+        check_tally_order_guard_is_real,
+        check_lone_pane_depth_guard_is_real,
+        check_lone_tab_rearranging_guard_is_real,
+        check_lone_empty_tab_guard_is_real,
+        check_open_tab_tally_guard_is_real,
+        check_no_subtitle_guard_is_real,
+        check_opens_expanded_guard_is_real,
+        check_agents_here_guard_is_real,
+        check_snapshot_one_call_guard_is_real,
+        check_snapshot_fallback_guard_is_real,
+        check_preflight_guard_is_real,
+        check_not_preflighted_guard_is_real,
+    ]
+    red = preflight(guards, jobs())
+    if red:
+        print("\nabort: the unbroken suite is red, so no guard can be trusted: %s"
+              % ", ".join(red))
+        return 1
+    RESULTS.extend(run_guards(guards, jobs()))
     # The summary is after the last guard, so it counts them all, and the
     # exit status is the one `make verify-claims` reports.
     failed = [name for name, ok, _ in RESULTS if not ok]
@@ -4451,6 +4655,42 @@ def check_snapshot_fallback_guard_is_real():
         )],
         "test_layers.py",
         "the fallback to the four list calls when the server does not know the snapshot",
+    )
+
+
+def check_preflight_guard_is_real():
+    """Run every suite unbroken before any guard runs, and stop if one is red.
+
+    A guard passes when its suite fails, so a suite that is red before any
+    code is broken would turn every guard on it into a false pass.
+    """
+    check_revert(
+        "guards that run on a red suite fail the runner tests",
+        [(
+            "scripts/verify_claims.py",
+            "    red = preflight(guards, jobs())\n",
+            "    red = []\n",
+        )],
+        "test_verify_claims.py",
+        "the unbroken run of every suite before the guards",
+    )
+
+
+def check_not_preflighted_guard_is_real():
+    """Fail a guard whose suite preflight did not run green.
+
+    The preflight's list is a scan for quoted suite names, so a suite named
+    another way would skip it; the guard must then fail, not pass.
+    """
+    check_revert(
+        "a guard on a suite that was not preflighted fails the runner tests",
+        [(
+            "scripts/verify_claims.py",
+            "    if not suite_is_green(suite):\n",
+            "    if False:\n",
+        )],
+        "test_verify_claims.py",
+        "the check that a guard's suite was preflighted",
     )
 
 

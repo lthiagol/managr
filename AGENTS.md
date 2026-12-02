@@ -149,17 +149,28 @@ Also: `link`, `unlink`, `enable`, `disable`, and `config-install`,
 Each suite is a standalone `tests/test_*.py` script and `make test` runs every
 one, so a new file is picked up.
 
-**`make verify-claims` is a background job.** It runs 231 guards; each
+**`make verify-claims` is a background job.** It runs every guard; each
 copies the whole tree into a scratch directory, breaks the code there and runs a
-suite, so it takes **fifteen minutes**. Run it in the background:
+suite, stopping at its first failure. The guards run in parallel (one worker
+per core but one), except the pty ones, which run one at a time in a lane of
+their own: a guard passes when its suite fails, so a pty test timing out under
+load would be a false pass. `VERIFY_JOBS=N` sets the workers; `VERIFY_JOBS=1`
+runs everything serially. Before any guard, every suite the guards name runs
+unbroken; a red one aborts the run, since every guard on it would pass for
+nothing. A guard whose suite that run did not pass (a suite named some way
+the scan for quoted `test_*.py` names misses) fails with "suite ... was not
+preflighted". A guard called on its own (to re-run one:
+`python3 -c 'import sys; sys.path[:0]=["scripts","tests"]; import verify_claims
+as v; v.check_keep_guard_is_real()'`) runs its suite unbroken first, on demand.
+Run it in the background:
 
 ```sh
 make verify-claims > /tmp/guards.log 2>&1 &
 ```
 
-The output is buffered until the end, so an empty log means it is still
-running, not that it failed. The last line must read `N passed, 0 failed`; `0
-failed` is what matters.
+Each guard's line is printed as it finishes; the summary after them is in a
+fixed order. The last line must read `N passed, 0 failed`; `0 failed` is what
+matters.
 
 `make check` is quick enough for the foreground (about a minute, most of it the
 pty suite); run it after every change, and `verify-claims` before a change is
