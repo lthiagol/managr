@@ -2,7 +2,7 @@
 
 Each decision is stated once, with its reason. The bugs that shaped a decision
 are in [lessons.md](lessons.md), the open questions in
-[roadmap.md](roadmap.md), the contributor rules in [AGENTS.md](../AGENTS.md).
+[TODO.md](../TODO.md), the contributor rules in [AGENTS.md](../AGENTS.md).
 
 Contents: [the overlay and its keyspace](#the-overlay-and-its-keyspace) ·
 [scroll and filter](#scroll-and-filter) ·
@@ -377,7 +377,7 @@ again puts it down on the row under the cursor; `esc` leaves.
   nothing else, counted inside the tab's own space (the `tab.moved` event
   carries "the updated ordered `tabs` list for that workspace"). There is no
   call across spaces, so the plugin refuses and says why. Emulating it is an
-  open question, see [roadmap.md](roadmap.md).
+  open question, see [TODO.md](../TODO.md).
 - **The index is not the target's index.** `tab.move` puts the tab *before*
   the tab at that index and counts the moved tab as still in the list, so the
   index is the target's own, or one more when the moved tab is in front of

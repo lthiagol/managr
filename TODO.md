@@ -1,10 +1,19 @@
-# Roadmap
+# TODO
 
-Open items, roughly in order of value. The reasons behind what exists are in
-[design.md](design.md).
+What is next, roughly in order of value. Open items only: when one is done,
+delete it here and add it to [CHANGELOG.md](CHANGELOG.md), so this file stays
+short. The reasons behind what exists are in [design.md](docs/design.md).
 
 ## Open now
 
+- **Try `c` against the real Herdr.** `make live-check` passed (2026-12-03) but
+  does not toggle flags; flip each Herdr flag once and confirm `config.toml`
+  changes by one line and the reload succeeds. Backup:
+  `~/.config/herdr/config.toml.bak`.
+- **A test that fails if two Overlay mixins define the same method name**
+  (`overlay.py` and its mixins); the last silent risk of the split.
+- **Regenerate `docs/screenshots/root.svg`**: it predates hunk, lazydocker and
+  the config layer.
 - **Confirm the agents icon renders** (U+F0C0, the `agents` and `agent` glyphs
   in `src/managr/data/icons.toml`).
 - **Confirm the marketplace lists the plugin**, about 30 minutes after the

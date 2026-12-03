@@ -5,8 +5,8 @@ The contributor entry point. Read this before changing anything.
 - [`README.md`](README.md): the user's view (install, keys, configuring).
 - [`docs/design.md`](docs/design.md): what we decided, and why.
 - [`docs/lessons.md`](docs/lessons.md): bugs that actually happened.
-- [`docs/roadmap.md`](docs/roadmap.md): what is open.
-- [`CHANGELOG.md`](CHANGELOG.md): what changed for users, newest first. Add a line with every user-facing change.
+- [`TODO.md`](TODO.md): what is next. Only open items; when one is done, delete it here and record it in the changelog.
+- [`CHANGELOG.md`](CHANGELOG.md): what is done, newest first. Add a line with every user-facing change; internal work (tooling, refactors) goes under **Internal**.
 
 ## What this is
 
@@ -71,7 +71,9 @@ From Herdr's own docs, not from caution. If any change, re-read them:
 Makefile              every target runs here
 AGENTS.md             this file
 README.md             the user's view
-docs/                 design.md, lessons.md, roadmap.md
+TODO.md               what is next
+CHANGELOG.md          what is done
+docs/                 design.md, lessons.md
 herdr-plugin.toml     2 actions, 1 popup pane (titled "Managr")
 bin/managr            open | overlay | tree | explain
 src/managr/

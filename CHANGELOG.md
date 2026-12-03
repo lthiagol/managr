@@ -1,8 +1,9 @@
 # Changelog
 
-User-facing changes, newest first. There are no releases yet, so entries are
-grouped by date. Internal refactors, tests and docs are left out; `git log`
-has them.
+What is done, newest first; what is next is in [TODO.md](TODO.md). There are
+no releases yet, so entries are grouped by date. User-facing changes come
+first; notable contributor work is under **Internal**, one line each. `git log`
+has the rest.
 
 ## 2026-12-02
 
@@ -26,6 +27,16 @@ has them.
 - The navigatrs and the root read the session in one call, so the lists and
   counts within one view come from one moment; an older Herdr gets the four
   list calls.
+
+### Internal
+- `make verify-claims` runs guards in parallel (pty guards one at a time,
+  after every named suite passes unbroken): about 30 min to about 5.
+- ruff and mypy as optional dev tools (`make lint`, `make typecheck`), config
+  in `pyproject.toml`.
+- pty tests wait for the screen instead of fixed sleeps (74 s to about 22 s).
+- `overlay.py` split into `keyread`, `screen`, `render`, `rows`, `chrome`,
+  `navview` and `layerview`.
+- `docs/roadmap.md` became `TODO.md`.
 
 ## 2026-12-01
 
